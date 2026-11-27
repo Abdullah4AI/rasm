@@ -35,16 +35,20 @@
 //
 // The figure: .play() .pause() .seek(t) .set({ style, theme, accent, stage, demo, transparent }) .dispose()
 // Inspection (what the verifier reads): window.__rasm.figures[0].inspect(), .seek(t), .locate(id)
-// Guides: references/motion.md, references/interaction.md, references/embedding.md
+// Guides: references/api.md, shapes.md, styles.md, motion.md, interaction.md, embedding.md, export.md, verify.md
 
 import { Figure, figure, mount, VERSION } from './src/figure.js';
-import { STYLES, STYLE_NAMES, resolveLook, DEFAULT_ACCENT, hex, toHex, mix } from './src/styles.js';
+import { STYLES, STYLE_NAMES, TONE_NAMES, resolveLook, DEFAULT_ACCENT, hex, toHex, mix, contrast, luminance, toneAt, readable, inkOn } from './src/styles.js';
 import * as shapes from './src/shapes.js';
 import * as solids from './src/solids.js';
 import * as anim from './src/anim.js';
 import * as THREE from './three.js';
 
-export { Figure, figure, mount, VERSION, STYLES, STYLE_NAMES, resolveLook, DEFAULT_ACCENT, hex, toHex, mix, shapes, solids, anim, THREE };
+export {
+  Figure, figure, mount, VERSION, shapes, solids, anim, THREE,
+  // styles: the presets, and the colour helpers a custom style can be checked with (references/styles.md)
+  STYLES, STYLE_NAMES, TONE_NAMES, resolveLook, DEFAULT_ACCENT, hex, toHex, mix, contrast, luminance, toneAt, readable, inkOn,
+};
 
 // <rasm-figure src="./figure.js" look="bits" theme="dark" accent="#2f6bff" demo></rasm-figure>
 // Attributes: src, look (the style), theme, accent, demo, loop="0", cursor, stage="0", orbit="0", transparent, reduced.

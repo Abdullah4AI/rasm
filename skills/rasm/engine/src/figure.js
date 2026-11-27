@@ -220,7 +220,7 @@ export class Figure {
     });
     this.introLead = lead;
     this.introEnd = end;
-    this.duration = def.duration ?? Math.max(end + 2.5, 4);
+    this.duration = def.duration ?? this.defaultDuration();
     if (!(this.duration > 0) || !Number.isFinite(this.duration)) throw new Error(`rasm: duration must be a positive number of seconds, got ${JSON.stringify(def.duration)}.`);
 
     // stage
@@ -253,10 +253,30 @@ export class Figure {
       if (fp) fp.introRec = type === 'none' ? { type: 'none' } : type === 'wipe' ? { type: 'wipe', delay: this.introLead, dur, sweep: true }
         : drawn ? { type: 'trace', delay: this.introLead + body * 0.5, dur: Math.max(0.4, body * 0.5) } : { type: 'trace', delay: 0.05, dur: 0.9 };
       for (const q of [g, fp]) if (q && q.introRec.type !== 'none') this.introEnd = Math.max(this.introEnd, q.introRec.delay + q.introRec.dur);
-      if (def.duration === undefined) this.duration = Math.max(this.introEnd + 2.5, 4);
+      if (def.duration === undefined) this.duration = this.defaultDuration();
     }
     this.root.node.updateWorldMatrix(true, true);
     this.fitTarget = null;
+  }
+
+  /**
+   * The loop length when the figure does not give one: the intro and a pause, and long enough for every demo step
+   * plus the loop's ending, so an author who writes a demo never has to do that sum.
+   */
+  defaultDuration() {
+    let d = Math.max(this.introEnd + 2.5, 4);
+    const demo = this.def.demo;
+    if (Array.isArray(demo)) {
+      let end = 0;
+      for (const s of demo) {
+        if (!s || typeof s.at !== 'number') continue;
+        const len = typeof s.dur === 'number' ? s.dur : s.hold !== undefined ? 0.8 : s.turn !== undefined ? 0.9 : 0.3;
+        end = Math.max(end, s.at + len + (s.turn !== undefined ? s.stay ?? 0.7 : 0));
+      }
+      const out = clamp(this.introEnd * 0.45, 0.45, 0.9);
+      d = Math.max(d, Math.ceil((end + out + 0.8) * 2) / 2);
+    }
+    return d;
   }
 
   /** Bounds of everything the author made (stage guides excluded), at the current pose. */
@@ -915,8 +935,11 @@ export class Figure {
   /** Everything the verifier needs to know about the frame on screen, as plain JSON. */
   inspect() {
     const cssW = this.pipe.cssW, cssH = this.pipe.cssH;
+    const seenHero = new Map();
+    // an unnamed part of a hero is reported under the hero's id (lid, then lid~2, lid~3 for the rest of the family)
+    const heroName = (p) => { if (!p.heroId) return null; const n = (seenHero.get(p.heroId) || 0) + 1; seenHero.set(p.heroId, n); return n === 1 && !this.named.has(p.heroId) ? p.heroId : `${p.heroId}~${n}`; };
     const parts = this.userParts.filter((p) => !p.isGuide && p.kind !== 'group').map((p, i) => ({
-      name: p.id || `#${i}`, kind: p.kind, hero: p.heroId, accent: p.accented, visible: visibleUp(p.node), alpha: round(p.effAlpha ?? 1),
+      name: p.id || heroName(p) || `#${i}`, kind: p.kind, hero: p.heroId, accent: p.accented, visible: visibleUp(p.node), alpha: round(p.effAlpha ?? 1),
       triangles: p.stats.triangles || 0, segments: p.stats.segments || 0, open: p.stats.open || 0, nonManifold: p.stats.nonManifold || 0,
       degenerate: p.stats.degenerate || 0, box: (this.screenBox(p) || []).map(round),
     }));

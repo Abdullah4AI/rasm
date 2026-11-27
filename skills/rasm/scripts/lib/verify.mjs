@@ -18,7 +18,7 @@
 // reported, the browser has no network, and all pixel maths happens here, in Node.
 // test/verifier/ holds the answer key this file is graded by; test/verifier/README.md lists what it cannot catch.
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openSession, resolveFigure, ToolError } from './session.mjs';
@@ -30,7 +30,7 @@ export { lint };
 export const VERIFIER_VERSION = '0.2.0';
 export const ALL_STYLES = ['ink', 'spot', 'bits', 'duo', 'tint', 'block', 'xray', 'dots', 'sketch'];
 // styles that fill the hero with the accent colour ...
-const ACCENT_FILL_STYLES = ['spot', 'bits', 'duo', 'tint', 'block'];
+const ACCENT_FILL_STYLES = ['spot', 'bits', 'duo', 'tint', 'block', 'xray', 'dots', 'sketch'];   // every style but ink shows the hero in the accent hue
 // ... and, of those, the ones that keep every other line a neutral grey (so "line contrast" can leave the accent out)
 const NEUTRAL_LINE_STYLES = ['spot', 'bits', 'duo', 'block'];
 // styles whose faces take the background colour on both themes, so light and dark draw the same amount of line
@@ -198,6 +198,12 @@ export async function verify(target, opts = {}) {
   const t0 = Date.now();
   const fig = resolveFigure(target);
   const out = opts.out || join(fig.dir, '.rasm', 'verify');
+  // The output folder is emptied first. Never empty a folder that holds anything but an earlier run's output.
+  if (opts.out && existsSync(out)) {
+    if (!statSync(out).isDirectory()) throw new ToolError(`${out} is a file. Pass a folder for the frames and the report.`);
+    const others = readdirSync(out).filter((n) => !/^(report\.json|[\w.-]+\.png)$/.test(n));
+    if (others.length) throw new ToolError(`${out} holds other files (${others.slice(0, 4).join(', ')}${others.length > 4 ? ', ...' : ''}), and verify empties its output folder. Pass a new or empty folder.`);
+  }
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const W = opts.width || 900, H = opts.height || 675;
@@ -227,7 +233,15 @@ export async function verify(target, opts = {}) {
         failed: checks.filter((c) => c.status === 'fail').map((c) => c.id), warned: checks.filter((c) => c.status === 'warn').map((c) => c.id),
         skipped: checks.filter((c) => c.status === 'skip').map((c) => c.id),
       };
-      writeFileSync(join(fig.dir, 'rasm.verify.json'), JSON.stringify(stamp, null, 2) + '\n');
+      // The stamp says "this exact source was verified, with this result". If nothing but the time has changed since
+      // the last run, keep the old time: verifying again must not make a clean checkout look modified.
+      const stampFile = join(fig.dir, 'rasm.verify.json');
+      try {
+        const old = JSON.parse(readFileSync(stampFile, 'utf8'));
+        const same = (a, b) => JSON.stringify({ ...a, when: 0 }) === JSON.stringify({ ...b, when: 0 });
+        if (same(old, stamp)) stamp.when = old.when;
+      } catch { /* no stamp yet, or not readable: write a fresh one */ }
+      writeFileSync(stampFile, JSON.stringify(stamp, null, 2) + '\n');
     }
     return report;
   };
@@ -338,8 +352,15 @@ export async function verify(target, opts = {}) {
     // heroes: can a pointer reach them, and are they big enough to hit
     const probes = new Map();
     if (!info.heroes.length) add('structure.hero', 'structure', 'fail', 'No hero part', 'Every figure has one hero: the part that carries the message, takes the accent colour and answers the pointer. No part is marked.', 'Call .hero() on that part: `k.box(...).name("lid").hero()`.', { measured: 0, expected: 'one hero' });
-    else if (info.heroes.length > 3) add('structure.hero', 'structure', 'warn', `${info.heroes.length} different heroes`, `${quote(info.heroes.map((h) => h.id))}. More than one hero splits attention.`, 'Give parts that work as one family the same hero id (`.hero("keys")`), or keep a single hero.');
-    else add('structure.hero', 'structure', 'pass', `Hero: ${info.heroes.map((h) => h.id).join(', ')}`);
+    else {
+      // Heroes whose ids differ only by a trailing number (key-0, key-1, ...) are ONE family of identical parts that
+      // each answer on their own, like the keys of a keypad. A family counts as one hero.
+      const families = new Map();
+      for (const h of info.heroes) { const stem = h.id.replace(/[-_]?\d+$/, '') || h.id; families.set(stem, (families.get(stem) || 0) + 1); }
+      const label = [...families].map(([stem, n]) => (n > 1 ? `${stem} (a family of ${n})` : info.heroes.find((h) => (h.id.replace(/[-_]?\d+$/, '') || h.id) === stem).id)).join(', ');
+      if (families.size > 3) add('structure.hero', 'structure', 'warn', `${families.size} different heroes`, `${label}. More than one hero splits attention.`, 'Keep a single hero. Parts that move together share one id (`.hero("lid")` on each); identical parts that each answer on their own take numbered ids (`.hero("key-" + n)`) and count as one family.');
+      else add('structure.hero', 'structure', 'pass', `Hero: ${label}`);
+    }
     const nothingShown = info.parts.every((p) => !p.visible || p.alpha < 0.05);   // reported once, as a blank frame
     for (const h of info.heroes) {
       const p = await s.page.eval(PROBE_HERO(h.id, W, H));
@@ -494,7 +515,7 @@ export async function verify(target, opts = {}) {
       const r = await load({ demo: 1, t: 0 });
       if (r.hung) throw new ToolError('hang');
       if (!r.ok) {
-        add('demo.load', 'demo', 'fail', 'The demo script is invalid', `${r.error}\nThe heroes of this figure: ${quote(info.heroes.map((h) => h.id))}.`, 'Each step is { at: seconds, hover: "heroId" }, { at, click: "heroId" } or { at, leave: true }. Use the hero ids listed above.');
+        add('demo.load', 'demo', 'fail', 'The demo script is invalid', `${r.error}\nThe heroes of this figure: ${quote(info.heroes.map((h) => h.id))}.`, 'Do what the message above says: it names the step and the change. A step is { at: seconds } plus one of hover, click, hold, move, leave or turn, and hero ids must be from the list above (references/motion.md).');
       } else {
         add('demo.load', 'demo', 'pass', `Demo script loads (${plural(def.demo.length, 'step')})`);
         demoMarks = marks;

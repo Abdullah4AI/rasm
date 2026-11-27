@@ -1,5 +1,5 @@
 // TEST FIXTURE: a figure with one seeded defect. Do not copy it.
-// Defect: The hero is painted with a fixed grey, which replaces the accent colour.
+// Defect: The hero is painted with a fixed grey and its lines are forced to a quiet tone, so the accent colour is gone.
 // Made from test/verifier/control/toaster by test/verifier/make-fixtures.mjs.
 
 // Toaster: a rounded body on four feet, two slots with a slice of toast in each, a dial on the front and a lever
@@ -32,7 +32,7 @@ export default {
     k.prism(k.circle(0.24, 28), 0.12, { axis: 'y', round: 0.03 }).at(-0.9, -0.86, 0.72).name('dial');
     k.stroke([[-0.9, -0.93, 0.72], [-0.9, -0.93, 0.92]], { tone: 'crease' });
     k.face(k.rrect(0.14, 1.1, 0.06), { plane: 'yz' }).at(1.6, 0, 1.1).name('track');
-    const lever = k.box(0.3, 0.5, 0.2, { r: 0.06, round: 0.04 }).at(1.75, 0, 1.38).name('lever').hero().fillWith('#d7d7dc');
+    const lever = k.box(0.3, 0.5, 0.2, { r: 0.06, round: 0.04 }).at(1.75, 0, 1.38).name('lever').hero().fillWith('#d7d7dc').tone('detail');
     return { feet, body, slices, lever };
   },
 

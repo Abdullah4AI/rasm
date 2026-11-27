@@ -190,7 +190,11 @@ export class Part {
   dash(d = 6, gap = d * 0.8) { this.dashes = d > 0 ? [d, gap] : null; return this; }
   /** Line width multiplier for this part. */
   weight(s) { this.widthScale = s; return this; }
-  /** Wall pattern for styles that print one (bits): false to switch it off, or { band: [z0, z1], cell, density, type }. */
+  /**
+   * Wall print or hatching, for styles that have one. false switches it off for this part.
+   * bits: { band: [z0, z1], cell, density, cells, edge, type: 'bits' | 'digits' | 'cells' | 'dots' }.
+   * sketch: { spacing, angle, width, jitter }. See references/styles.md.
+   */
   pattern(opt) { this.patternOpt = opt; return this; }
   /** How this part enters: { type, delay, dur, from: [x, y, z], dist }. type 'none' shows it from the first frame. */
   intro(opt) {

@@ -176,7 +176,8 @@ states that need no handler: `f.hover(id)`, `f.press(id)`, `f.on(id)`, `f.clicks
   frame), or as soon as the step before has finished. It lands on a point where the hero is really visible and follows
   the hero if the hero moves.
 - A step cannot start before the one before it has finished, and nothing may run past `duration`. Both are errors
-  that say which time to use instead, as are unknown hero ids and misspelt keys.
+  that say which time to use instead, as are unknown hero ids and misspelt keys. Leave `duration` out and the loop
+  is made long enough for the demo and the loop's ending, so there is no sum to do.
 - `cursor: 'hand'` (default), `'arrow'`, or `false` for no drawn cursor. Also `?cursor=arrow`.
 - The page hears scripted steps as `rasm:hover`, `rasm:click` and so on, with `source: 'demo'`, as the clock passes them.
 - A real pointer ends the demo at once and the figure is live.

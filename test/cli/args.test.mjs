@@ -73,7 +73,7 @@ test('video without ffmpeg says how to get it, and how to do without', (t) => {
 test('a missing browser is a tool error with the way out', (t) => {
   const r = rasm(['shot', FIG, '-o', 'x.png'], { cwd: scratch(t), env });
   assert.equal(r.code, 2);
-  assert.match(r.err, /^rasm: No Chrome, Chromium, Edge or Brave found\. Install one, or set RASM_CHROME/);
+  assert.match(r.err, /^rasm: RASM_CHROME is set to ".*no-such-browser", but there is no file there\. Point it at the browser executable/);
 });
 
 test('verify -o refuses a folder that holds other files', (t) => {
