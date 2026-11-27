@@ -245,9 +245,11 @@ retro-terminal example).
 
 ## Pitfalls
 
-- **No line is drawn where two solids pass through each other.** Lines come from each solid's own edges. A post
-  pushed down into a slab just ends; a post that stands on the slab (`.on(slab)`) shows its bottom rim. Make parts
-  meet face to face, or draw the junction yourself with `k.outline` or `k.stroke`.
+- **Where two parts meet or pass through each other, the engine draws the seam for you.** A post pushed down into
+  a slab, a spout sunk into a kettle body, a rocker in its housing: each gets a thin line along the junction, found
+  on screen, so parts may overlap freely. It is thinner than a real edge and cannot be styled per part. Two things it
+  does not do: it draws nothing between faces of the SAME part (merge with `k.geo.mergeGeos` and the junction has no
+  line), and parts thinner than about two pixels on screen get none. Switch it off with `stage: { seams: false }`.
 - **A smooth solid is only its silhouette.** A sphere is a circle and a capsule is a stadium until you give them
   marks: a band (`k.outline`), a rim, a seam. `k.rbox` draws the outlines of its flat faces for this reason.
 - **Fillets and drafts are reduced to fit, silently.** `round` and `roundBottom` cannot exceed half the height, and

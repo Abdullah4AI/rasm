@@ -10,7 +10,14 @@ export default {
   style: 'bits',        // ink | spot | bits | duo | tint | block | xray | dots | sketch | { extends, ... }
   accent: '#f5821f',    // the one colour
   theme: 'dark',        // 'light' | 'dark' | 'auto' (follows the reader's system setting)
-  build(k) { /* ... */ },
+  build(k) {
+    const base = k.cylinder(1.1, 0.22, { round: 0.05 }).name('base');
+    const post = k.cylinder(0.09, 2.4).on(base).name('post');
+    const shade = k.cone(0.95, 0.9, { r2: 0.3 }).on(post).name('shade');
+    k.sphere(0.28).on(post, 0, 0).move(0, 0, -0.25).name('bulb').hero();
+    k.cylinder(0.16, 0.1, { round: 0.03 }).on(base, 0.6, -0.4).name('switch');
+    void shade;
+  },
 };
 ```
 

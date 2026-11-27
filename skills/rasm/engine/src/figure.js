@@ -583,8 +583,11 @@ export class Figure {
       }
       return;
     }
-    const key = `${rest}:${this.pipe.cssH}:${this.pipe.dpr}:${this.look.name}`;
+    const key = `${rest}:${this.pipe.cssW}:${this.pipe.cssH}:${this.pipe.dpr}:${this.look.name}`;
     const pxPerUnit = this.pipe.cssH / rest;                   // CSS px per world unit at rest
+    // The type is sized against the SHORTER side of the frame, which is the side the figure is fitted to. In a tall
+    // (portrait) frame the height is mostly empty plate, and sizing by it would make the digits too big for any wall.
+    const frame = rest * Math.min(1, this.pipe.cssW / this.pipe.cssH);
     for (const p of this.allParts) {
       if (!p.fill || !p.patternSpec || p.patternDone === key) continue;
       p.patternDone = key;
@@ -595,7 +598,7 @@ export class Figure {
       // size on every part, like one font. A digit under about 7.6 device px tall loses the hole in its zero, so
       // the type is then drawn larger if the wall has room, or left out.
       const minRow = 7.6 / this.pipe.dpr / pxPerUnit / 0.8;    // 0.8: an upright wall is foreshortened in a raised view
-      const rowH = Math.max((pat.cell ?? 0.0105) * rest * 1.45, minRow);
+      const rowH = Math.max((pat.cell ?? 0.0105) * frame * 1.45, minRow);
       // where the part's four outer walls are flat (between rounded corners, under a fillet), measured once from its points
       if (!p.wallSpans && p.localPoints) {
         const P = p.localPoints;
