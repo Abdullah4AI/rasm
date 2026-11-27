@@ -216,8 +216,9 @@ The skill was built the way it asks agents to work: nothing is called done until
   misses are a floating part and a hero that does the wrong thing convincingly: things only a look at the
   sheet can tell, which is why looking is a step of the skill.
 - **Three adversarial reviews.** Separate agents were asked to break the renderer, the geometry kernel and the
-  authoring API. Their 51 findings became fixes, each pinned by a test that fails on the code before the fix
-  ([`test/render`](test/render), [`test/geometry`](test/geometry), [`test/api`](test/api)).
+  authoring API. Most of their 51 findings became fixes, each pinned by a test that fails on the code before
+  the fix ([`test/render`](test/render), [`test/geometry`](test/geometry), [`test/api`](test/api)); what was
+  left is in the limits below.
 - **Six trials with fresh agents.** Each got one request ("a dallah for a cafe page", "an excavator", "a
   bicycle for an empty state" ...) and only the skill folder. Five delivered a figure that passed the full
   verifier; the sixth was cut short and its figure was finished by hand. Their figures are the gallery above,
