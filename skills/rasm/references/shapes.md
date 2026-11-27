@@ -89,9 +89,11 @@ Unless noted, a solid stands on z = 0 centred in x and y, so `.at(x, y, 0)` puts
 `axis: 'x'` or `axis: 'y'` lays a solid on its side, centred on its origin: its top then faces right (+x) or the
 front (-y). Use `.sit()` afterwards to rest it on the ground. Every solid also takes `crease` (degrees, default 32;
 8 for `k.polyhedron` and `k.hull`, so every facet shows): edges sharper than this are drawn as lines, gentler ones
-only where they form the silhouette. The round makers (`k.cylinder`, `k.cone`, `k.sphere`, `k.dome`, `k.capsule`,
-`k.torus`, `k.lathe`, `k.tube`) stay round at any `seg`: below 12 sides their default crease is raised just above
-the facet angle. Pass `crease` to draw the facets, or use `k.prism(k.ngon(6, r), h)` for a hexagonal bar.
+only where they form the silhouette. The round makers (`k.sphere`, `k.dome`, `k.capsule`, `k.torus`, `k.lathe`,
+`k.tube`) stay round at any `seg`: below 12 sides their default crease is raised just above the facet angle, so a
+thin 8-sided tube is drawn as a tube. `k.cylinder` and `k.cone` do the same from 9 sides up; with 3 to 8 sides
+the count names a shape (`k.cylinder(1, 0.5, { seg: 6 })` is a hexagonal bolt head) and every edge is drawn.
+Pass `crease` to decide for yourself.
 Options are checked: a misspelt name, or a number where the options object goes (`k.sphere(1, 8)`), throws and
 lists the options the maker takes.
 

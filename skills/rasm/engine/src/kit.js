@@ -353,7 +353,9 @@ export function createKit(fig) {
   };
   // A round part with fewer than 12 sides turns more than 30 degrees from one side to the next, so at the default
   // crease every side would be drawn as a line. Unless the author chose a crease, keep such a part round.
-  const roundCrease = (o, seg) => (o.crease === undefined && typeof seg === 'number' && seg >= 3 && seg < 12 ? { ...o, crease: 360 / seg + 2 } : o);
+  // A cylinder or cone with 3 to 8 sides is the exception (`from` 9): there the count names a shape, a hexagonal
+  // bolt head or an octagonal post, and its edges are the point.
+  const roundCrease = (o, seg, from = 3) => (o.crease === undefined && typeof seg === 'number' && seg >= from && seg < 12 ? { ...o, crease: 360 / seg + 2 } : o);
 
   const k = {
     // ---- 2D shapes
@@ -390,9 +392,9 @@ export function createKit(fig) {
     // The round solids take axis: 'x' or 'y' to lie on their side, centred on their origin (like prism).
     cylinder(r, h, opts) {
       const [o, { seg = 48, roundSeg, ...rest }] = check(opts, 'cylinder', ['seg', 'roundSeg', 'round', 'roundBottom', 'taper', 'rim', 'axis']);
-      return solid(lay(S3.extrude(S2.circle(r, seg), h, { ...rest, seg: roundSeg }), o.axis), roundCrease(o, seg));
+      return solid(lay(S3.extrude(S2.circle(r, seg), h, { ...rest, seg: roundSeg }), o.axis), roundCrease(o, seg, 9));
     },
-    cone(r, h, opts) { const [o, rest] = check(opts, 'cone', ['r2', 'seg', 'axis']); return solid(lay(S3.cone(r, h, rest), o.axis), roundCrease(o, rest.seg ?? 48)); },
+    cone(r, h, opts) { const [o, rest] = check(opts, 'cone', ['r2', 'seg', 'axis']); return solid(lay(S3.cone(r, h, rest), o.axis), roundCrease(o, rest.seg ?? 48, 9)); },
     pyramid(sides, r, h, opts) { const [o, rest] = check(opts, 'pyramid', ['r2', 'axis']); return solid(lay(S3.cone(r, h, { ...rest, sides }), o.axis), o); },
     sphere(r, opts) { const [o, rest] = check(opts, 'sphere', ['seg']); return solid(S3.sphere(r, rest), roundCrease(o, rest.seg ?? 48)); },
     dome(r, opts) { const [o, rest] = check(opts, 'dome', ['seg', 'axis']); return solid(lay(S3.dome(r, rest), o.axis), roundCrease(o, rest.seg ?? 48)); },

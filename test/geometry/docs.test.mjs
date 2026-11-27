@@ -131,6 +131,9 @@ test('the defaults and numbers stated in shapes.md are the real ones', () => {
   assert.equal(k.cylinder(1, 1, { seg: 12 }).stats.hard, 24);
   assert.equal(k.cylinder(1, 1, { seg: 10 }).stats.hard, 20);
   assert.equal(k.cylinder(1, 1, { seg: 10, crease: 32 }).stats.hard, 30);
+  assert.equal(k.cylinder(1, 0.5, { seg: 6 }).stats.hard, 18, 'a 6-sided cylinder is a hexagonal bar: every edge is drawn');
+  assert.equal(k.cylinder(1, 0.5, { seg: 8 }).stats.hard, 24, 'an 8-sided cylinder is an octagonal post');
+  assert.equal(k.cylinder(1, 0.5, { seg: 9 }).stats.hard, 18, 'from 9 sides a cylinder is round: its two rims only');
   assert.equal(k.tube([[0, 0, 0], [2, 0, 0]], 0.1, { seg: 8 }).stats.hard, 16, 'an 8-sided tube: its two end rims only');
   assert.equal(k.prism(k.ngon(8, 1), 1).stats.hard, 24, 'a prism keeps its facets');
   assert.equal(k.cylinder(1, 1, { seg: 12, crease: 20 }).stats.hard, 36);
