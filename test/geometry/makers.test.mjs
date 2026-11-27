@@ -544,3 +544,15 @@ test('hull: the convex solid round any set of points', () => {
   assert.throws(() => S3.hull([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, NaN]]), /rasm: hull point 3 z must be a finite number/);
   assert.throws(() => S3.hull([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0]]), /rasm: hull point 3 must be \[x, y, z\]/);
 });
+
+test('polyhedron: a face whose corners are listed in zig-zag order is refused, and says so', () => {
+  const C = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+  const sides = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+  assert.throws(() => S3.polyhedron(C, [[0, 3, 2, 1], [4, 5, 7, 6], ...sides]), /rasm: polyhedron face 1 lists its corners out of order \(\[4, 5, 7, 6\]\).*List them in order round the face/);
+  const V = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-0.5, -0.5, 1], [0.5, -0.5, 1], [0.5, 0.5, 1], [-0.5, 0.5, 1]];
+  assert.throws(() => S3.polyhedron(V, [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 4, 5], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]), /rasm: polyhedron face 2 lists its corners out of order \(\[0, 1, 4, 5\]\)/);
+  const P = [[-1, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1.6], [-1, 0, 1], [-1, 2, 0], [1, 2, 0], [1, 2, 1], [0, 2, 1.6], [-1, 2, 1]];
+  const walls = [[0, 1, 6, 5], [1, 2, 7, 6], [2, 3, 8, 7], [3, 4, 9, 8], [4, 0, 5, 9]];
+  assert.throws(() => S3.polyhedron(P, [[0, 1, 3, 2, 4], [5, 6, 7, 8, 9], ...walls]), /rasm: polyhedron face 0 lists its corners out of order/);
+  assertClosed(S3.polyhedron(P, [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9], ...walls]), 'the same house in order');
+});

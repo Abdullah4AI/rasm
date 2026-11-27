@@ -1145,9 +1145,15 @@ export function polyhedron(vertices, faces) {
     if (f.length === 3) { tris.push([i, f[0], f[1], f[2]]); return; }
     const n = [0, 0, 0];
     f.forEach((a, k) => { const p = V[a], q = V[f[(k + 1) % f.length]]; n[0] += (p[1] - q[1]) * (p[2] + q[2]); n[1] += (p[2] - q[2]) * (p[0] + q[0]); n[2] += (p[0] - q[0]) * (p[1] + q[1]); });
-    if (len(n) === 0) throw new Error(`rasm: polyhedron face ${i} has no area: its corners ${show(f)} are all on one line.`);
-    const w = norm(n), u = norm(cross(Math.abs(w[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], w)), v = cross(w, u);
-    for (const [a, b, c] of triangulate([f.map((k) => [dot(V[k], u), dot(V[k], v)])], span)) tris.push([i, f[a], f[b], f[c]]);
+    // the widest triangle of corners gives the plane even when the corners are out of order (Newell's sum is
+    // then 0 or tilted): corners all on one line have no plane at all
+    let wide = [0, 0, 0];
+    for (let a = 1; a < f.length; a++) for (let b = a + 1; b < f.length; b++) { const c = cross(sub(V[f[a]], V[f[0]]), sub(V[f[b]], V[f[0]])); if (len(c) > len(wide)) wide = c; }
+    if (len(wide) <= 1e-12 * span * span) throw new Error(`rasm: polyhedron face ${i} has no area: its corners ${show(f)} are all on one line.`);
+    const w = norm(len(n) > 1e-9 * len(wide) ? n : wide), u = norm(cross(Math.abs(w[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], w)), v = cross(w, u);
+    const flat2 = f.map((k) => [dot(V[k], u), dot(V[k], v)]);
+    if (len(n) <= 1e-9 * len(wide) || findCrossing([flat2]) || findTouch([flat2])) throw new Error(`rasm: polyhedron face ${i} lists its corners out of order (${show(faces[i])}): going round them in that order the outline crosses itself. List them in order round the face.`);
+    for (const [a, b, c] of triangulate([flat2], span)) tris.push([i, f[a], f[b], f[c]]);
   });
   // each closed piece should enclose a positive volume
   const volume = new Float64Array(pieces);
