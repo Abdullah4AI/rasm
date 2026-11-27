@@ -191,7 +191,11 @@ export class Part {
   /** Wall pattern for styles that print one (bits): false to switch it off, or { band: [z0, z1], cell, density, type }. */
   pattern(opt) { this.patternOpt = opt; return this; }
   /** How this part enters: { type, delay, dur, from: [x, y, z], dist }. type 'none' shows it from the first frame. */
-  intro(opt) { this.introOpt = { ...(this.introOpt || {}), ...(typeof opt === 'string' ? { type: opt } : opt) }; return this; }
+  intro(opt) {
+    if (typeof opt !== 'string' && (!opt || typeof opt !== 'object' || Array.isArray(opt))) throw new Error(`rasm: .intro() takes a type such as 'pop', or settings { type, delay, dur, from, dist }, got ${JSON.stringify(opt)}.`);
+    this.introOpt = { ...(this.introOpt || {}), ...(typeof opt === 'string' ? { type: opt } : opt) };
+    return this;
+  }
   /** Hide in the rest pose (show it later with alpha() in update). */
   hide(h = true) { this.hidden = h; return this; }
   /** Lines fade out with distance from the part's origin (used by floor grids). */
@@ -239,15 +243,20 @@ export class Part {
 
   resetFrame() { this._d = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, alpha: 1, draw: 1, fill: 1 }; }
   /** Move by (dx, dy, dz) for this frame. */
-  offset(dx = 0, dy = 0, dz = 0) { this._d.x += dx; this._d.y += dy; this._d.z += dz; return this; }
+  offset(dx = 0, dy = 0, dz = 0) { const d = this._d; d.x += this.fnum(dx, 'offset'); d.y += this.fnum(dy, 'offset'); d.z += this.fnum(dz, 'offset'); return this; }
   /** Rotate by degrees for this frame, around the pivot. */
-  turn(rx = 0, ry = 0, rz = 0) { this._d.rx += rx; this._d.ry += ry; this._d.rz += rz; return this; }
+  turn(rx = 0, ry = 0, rz = 0) { const d = this._d; d.rx += this.fnum(rx, 'turn'); d.ry += this.fnum(ry, 'turn'); d.rz += this.fnum(rz, 'turn'); return this; }
   /** Scale for this frame, around the pivot. */
-  grow(sx = 1, sy = sx, sz = sx) { this._d.sx *= sx; this._d.sy *= sy; this._d.sz *= sz; return this; }
-  /** Opacity 0..1 for this frame (0 removes the part, so it hides nothing). */
-  alpha(a) { this._d.alpha *= a; return this; }
+  grow(sx = 1, sy = sx, sz = sx) { const d = this._d; d.sx *= this.fnum(sx, 'grow'); d.sy *= this.fnum(sy, 'grow'); d.sz *= this.fnum(sz, 'grow'); return this; }
+  /** Opacity 0..1 for this frame: lines fade, faces go towards the plate colour. 0 removes the part, so it hides nothing. */
+  alpha(a) { this._d.alpha *= Math.min(1, Math.max(0, this.fnum(a, 'alpha'))); return this; }
   /** Draw-on progress 0..1 for this frame: strokes draw along their length, solids wipe across. */
-  draw(p) { this._d.draw *= p; return this; }
+  draw(p) { this._d.draw *= Math.min(1, Math.max(0, this.fnum(p, 'draw'))); return this; }
+  /** A number for a frame-time call, or an error that names the call and the part: NaN here would silently blank the part. */
+  fnum(v, call) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`rasm: ${call}() on ${this.id ? `part "${this.id}"` : 'a part'} was given ${typeof v === 'number' ? v : JSON.stringify(v)}; it needs finite numbers. Check the values in update(f): an unknown state reads 0, a division by 0 gives Infinity or NaN.`);
+    return v;
+  }
 
   // ------------------------------------------------------------ internals
 

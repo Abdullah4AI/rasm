@@ -8,7 +8,7 @@ import { sharedFillUniforms } from './fills.js';
 import { Part, createKit, PATTERN_ID } from './kit.js';
 import { resolveLook, STYLE_NAMES, DEFAULT_ACCENT, hex, toHex } from './styles.js';
 import { States, Channel, introPose, ramp, pulse, clamp, lerp, EASE } from './anim.js';
-import { attachPointer } from './interact.js';
+import { attachPointer, watchVisibility, ORBIT } from './interact.js';
 import * as S2 from './shapes.js';
 
 export const VERSION = '0.1.0';
@@ -44,9 +44,12 @@ export class Figure {
   /**
    * @param {HTMLElement} container
    * @param {object} def   from figure()
-   * @param {object} opts  { style, theme, accent, demo, reduced, t, stage, orbit, transparent, dpr, url, interactive }
+   * @param {object} opts  { style, theme, accent, demo, loop, cursor, reduced, t, stage, orbit, transparent, dpr, url, interactive }
    */
   constructor(container, def, opts = {}) {
+    // `cursor` (the drawn pointer of the scripted demo) is read here and kept out of the checked definition
+    const cursorDef = def && typeof def === 'object' ? def.cursor : undefined;
+    if (def && typeof def === 'object' && !def.__rasm && 'cursor' in def) { const { cursor, ...rest } = def; def = rest; }
     if (!def || !def.__rasm) def = figure(def);
     this.def = def;
     this.container = container;
@@ -58,6 +61,8 @@ export class Figure {
     this.themePref = pick('theme', def.theme || 'auto');
     this.accentHex = (() => { const a = pick('accent', def.accent || DEFAULT_ACCENT); return a[0] === '#' || Array.isArray(a) ? a : '#' + a; })();
     this.demoOn = flag('demo', false);
+    this.loopOn = pick('loop', '1') !== '0' && pick('loop', true) !== false;   // a demo starts again at `duration`
+    this.cursorKind = cursorKind(pick('cursor', cursorDef === undefined ? 'hand' : cursorDef));
     this.stageOn = pick('stage', '1') !== '0' && pick('stage', true) !== false;
     this.orbitOn = pick('orbit', '1') !== '0' && pick('orbit', true) !== false;
     this.transparent = flag('transparent', false);
@@ -156,36 +161,67 @@ export class Figure {
     const size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
     this.extent = Math.max(size[0], size[1], size[2], 1e-6);
 
-    // intro schedule
+    // intro schedule: which part enters when, from where, and how far it travels
     const intro = typeof def.intro === 'string' ? { type: def.intro } : def.intro || {};
     const type = intro.type || 'assemble';
-    const dur = intro.dur ?? (type === 'trace' ? 0.9 : type === 'wipe' ? 1.1 : 0.6);
+    checkIntro(intro, 'intro', true);
+    const dur = intro.dur ?? (type === 'trace' ? 0.9 : type === 'wipe' ? 1.2 : 0.6);
+    const lead = intro.delay ?? 0.15;
     const units = [];
     const walk = (p, covered) => {
       const own = !!p.introOpt;
-      if (!covered && (own || (p.kind !== 'group' && p !== this.root))) units.push(p);
+      if (!covered && !p.isGuide && (own || (p.kind !== 'group' && p !== this.root))) units.push(p);
       for (const c of p.children) walk(c, covered || own);
     };
     walk(this.root, false);
+    const cam = this.cameraBasis();
+    const flat = (p) => span2(p, cam.right, cam.up);
+    // Every staggered intro goes from the ground up, the way the real thing is built (parts at one height: in build order).
     const keyed = units.map((p, i) => ({ p, i, z: Math.round(p.bounds().min[2] * 1e3) / 1e3 }));
-    if (type === 'assemble' || type === 'rise' || type === 'pop') keyed.sort((a, c) => a.z - c.z || a.i - c.i);
-    const n = keyed.length;
-    const spread = intro.stagger !== undefined ? intro.stagger * Math.max(0, n - 1) : Math.min(1.15, 0.11 * Math.max(0, n - 1));
-    let end = 0;
-    keyed.forEach(({ p }, rank) => {
+    if (type !== 'wipe' && type !== 'none') keyed.sort((a, c) => a.z - c.z || a.i - c.i);
+    // only parts that wait for their turn take a place in the queue (not those with their own delay, or with no intro)
+    const queued = (p) => (p.introOpt?.type || type) !== 'none' && p.introOpt?.delay === undefined;
+    const n = keyed.filter(({ p }) => queued(p)).length;
+    const gap = type === 'wipe' || n < 2 ? 0 : intro.stagger ?? Math.min(0.11, 1.15 / (n - 1));
+    // Room to travel: the frame is fitted to the rest pose with `fit.pad` of margin on every side, so a part that
+    // starts further out than about 70% of that margin would be cut off. The default distance never is.
+    const fb = span2(this.root, cam.right, cam.up, true);
+    for (const q of def.fit?.include || []) {
+      const x = q[0] * cam.right.x + q[1] * cam.right.y + q[2] * cam.right.z, y = q[0] * cam.up.x + q[1] * cam.up.y + q[2] * cam.up.z;
+      fb[0] = Math.min(fb[0], x); fb[1] = Math.max(fb[1], x); fb[2] = Math.min(fb[2], y); fb[3] = Math.max(fb[3], y);
+    }
+    const slack = (def.fit?.pad ?? 0.14) * 0.7;
+    const mx = (fb[1] - fb[0]) * slack, my = (fb[3] - fb[2]) * slack;
+    const room = (p, v) => {
+      const box = flat(p);
+      const fr = v[0] * cam.right.x + v[1] * cam.right.y + v[2] * cam.right.z, fu = v[0] * cam.up.x + v[1] * cam.up.y + v[2] * cam.up.z;
+      let d = Infinity;
+      if (fr > 1e-6) d = Math.min(d, (fb[1] + mx - box[1]) / fr); else if (fr < -1e-6) d = Math.min(d, (box[0] - fb[0] + mx) / -fr);
+      if (fu > 1e-6) d = Math.min(d, (fb[3] + my - box[3]) / fu); else if (fu < -1e-6) d = Math.min(d, (box[2] - fb[2] + my) / -fu);
+      return Math.max(0, d);
+    };
+    let end = 0, rank = 0;
+    keyed.forEach(({ p }) => {
       const o = p.introOpt || {};
+      if (p.introOpt) checkIntro(o, p.id ? `the intro of part "${p.id}"` : "a part's intro", false);
+      const kind = o.type || type;
+      const from = unit3(o.from || intro.from || [0, 0, 1]);
       const rec = {
-        type: o.type || type,
-        delay: o.delay ?? (intro.delay ?? 0.15) + (n > 1 ? (rank / (n - 1)) * spread : 0),
-        dur: o.dur ?? dur,
-        from: o.from || intro.from || [0, 0, 1],
-        dist: o.dist ?? intro.dist ?? this.extent * 0.12,   // short enough to stay inside the default padding
+        type: kind,
+        delay: o.delay ?? lead + (queued(p) ? rank++ : rank) * gap,
+        dur: o.dur ?? (o.type && o.type !== type ? (kind === 'trace' ? 0.9 : kind === 'wipe' ? 1.1 : 0.6) : dur),
+        from,
+        sweep: kind === 'wipe' && !o.type,     // one curtain across the whole figure, not one per part
       };
+      const wish = this.extent * 0.12;
+      rec.dist = o.dist ?? intro.dist ?? (kind === 'rise' ? Math.min(wish, room(p, [0, 0, -1]) / 0.35) : kind === 'assemble' ? Math.min(wish, room(p, from)) : wish);
       p.introRec = rec;
       if (rec.type !== 'none') end = Math.max(end, rec.delay + rec.dur);
     });
+    this.introLead = lead;
     this.introEnd = end;
     this.duration = def.duration ?? Math.max(end + 2.5, 4);
+    if (!(this.duration > 0) || !Number.isFinite(this.duration)) throw new Error(`rasm: duration must be a positive number of seconds, got ${JSON.stringify(def.duration)}.`);
 
     // stage
     const st = def.stage === false ? {} : { grid: true, footprint: true, ...(def.stage || {}) };
@@ -207,6 +243,17 @@ export class Figure {
       const f = this.kit.outline(S2.rrect(w, h, Math.min(w, h) * 0.12, 10), { tone: 'detail' }).at(cx, cy, z0).dash(6, 5);
       f.isGuide = true; f.isFootprint = true; f.introRec = { type: 'trace', delay: 0.05, dur: 0.9 };
       this.stage.footprint = f;
+    }
+    // When the stage enters. With a moving intro the ground is there first and the parts land on it. With a drawn
+    // intro the faces hide what is behind them from the start, so the ground comes last: no blank silhouettes in the grid.
+    {
+      const g = this.stage.grid, fp = this.stage.footprint, e = this.introEnd, body = Math.max(0, e - this.introLead);
+      const drawn = type === 'trace' || type === 'wipe' || type === 'fade';
+      if (g) g.introRec = type === 'none' ? { type: 'none' } : drawn ? { type: 'fade', delay: this.introLead + body * 0.55, dur: Math.max(0.3, body * 0.45) } : { type: 'fade', delay: 0, dur: 0.6 };
+      if (fp) fp.introRec = type === 'none' ? { type: 'none' } : type === 'wipe' ? { type: 'wipe', delay: this.introLead, dur, sweep: true }
+        : drawn ? { type: 'trace', delay: this.introLead + body * 0.5, dur: Math.max(0.4, body * 0.5) } : { type: 'trace', delay: 0.05, dur: 0.9 };
+      for (const q of [g, fp]) if (q && q.introRec.type !== 'none') this.introEnd = Math.max(this.introEnd, q.introRec.delay + q.introRec.dur);
+      if (def.duration === undefined) this.duration = Math.max(this.introEnd + 2.5, 4);
     }
     this.root.node.updateWorldMatrix(true, true);
     this.fitTarget = null;
@@ -399,71 +446,115 @@ export class Figure {
 
   // ------------------------------------------------------------------ demo
 
+  /**
+   * Read the `demo` list: check every step, turn it into timed events on the states (the same events a real pointer
+   * makes) and into the path of the drawn cursor. Everything is decided here, once, so any frame can be drawn alone.
+   */
   loadDemo() {
     this.states.reset();
-    this.demoSteps = [];
+    this.demoSteps = []; this.demoEvents = []; this.demoStops = []; this.demoPresses = []; this.demoTurns = [];
+    this.loopOut = 0;
+    if (this.reduced) this.demoOn = false;   // a visitor who asked for less motion gets no self-playing demo
     if (!this.demoOn || !this.def.demo) return;
-    const steps = [...this.def.demo].sort((a, b) => a.at - b.at);
-    for (const s of steps) {
-      if (!Number.isFinite(s.at)) throw new Error(`rasm: every demo step needs a time, like { at: 2, click: "lid" }. Got ${JSON.stringify(s)}.`);
-      const id = s.click || s.hover || s.move;
-      if (typeof id === 'string' && !this.heroes.has(id)) throw new Error(`rasm: demo step at ${s.at}s refers to hero "${id}", but the heroes are: ${[...this.heroes.keys()].join(', ') || '(none)'}.`);
-      this.demoSteps.push(s);
-      this.states.now = s.at;
-      if (s.hover) this.fire('hover', s.hover);
-      if (s.click) { if (this.demoHover(s.at) !== s.click) this.fire('hover', s.click); this.fire('click', s.click); }
-      if (s.leave) { const cur = this.demoHover(s.at - 1e-6); if (cur) this.fire('leave', cur); }
+    const plan = compileDemo(this.def.demo, { heroes: [...this.heroes.keys()], duration: this.duration });
+    // the ending of a loop: the intro runs backwards and every state goes home, so the last frame equals the first
+    const io = this.def.intro && typeof this.def.intro === 'object' ? this.def.intro : {};
+    let out = !this.loopOn || io.out === false || io.out === 0 ? 0 : io.out ?? clamp(this.introEnd * 0.45, 0.45, 0.9);
+    if (out > 0 && this.duration - out < this.introEnd) {
+      this.warn(`duration (${this.duration}s) is too short for the intro (${round(this.introEnd)}s) plus the loop's ending (${round(out)}s), so the loop cuts instead. Set duration to at least ${round(this.introEnd + out + 0.5, 1)}.`);
+      out = 0;
     }
+    if (out > 0 && plan.busyUntil > this.duration - out + 1e-9) {
+      this.warn(`the demo's last step ends at ${round(plan.busyUntil)}s, inside the loop's ending (the last ${round(out)}s before duration ${this.duration}s), so it is cut short. Set duration to at least ${round(plan.busyUntil + out + 0.2, 1)} or move the step earlier.`);
+    }
+    if (plan.first < this.introEnd - 1e-9) this.warn(`the demo's first step (${round(plan.first)}s) starts before the intro has finished (${round(this.introEnd)}s): the hero may not be in place yet. Start the demo at ${round(this.introEnd + 0.3, 1)}s or later.`);
+    this.loopOut = out;
+    // a loop always ends with the cursor gone: add the exit the author did not write
+    if (this.loopOn && plan.inside) plan.exit(Math.max(plan.busyUntil, this.duration - Math.max(out, 0.45) - 0.25));
+    this.demoSteps = plan.steps; this.demoEvents = plan.events; this.demoStops = plan.stops; this.demoPresses = plan.presses; this.demoTurns = plan.turns;
+    for (const e of plan.events) { this.states.now = e.t; this.fire(e.kind, e.id, { script: true, pressed: !!e.pressed }); }
   }
 
-  /** Which hero the scripted cursor is over at time t. */
+  /** Which hero the scripted cursor is over at time t, or null. */
   demoHover(t) {
     let cur = null;
-    for (const s of this.demoSteps) { if (s.at > t) break; if (s.hover) cur = s.hover; if (s.click) cur = s.click; if (s.leave || s.move) cur = typeof s.move === 'string' ? s.move : null; }
+    for (const e of this.demoEvents || []) { if (e.t > t) break; if (e.kind === 'hover') cur = e.id; else if (e.kind === 'leave') cur = null; }
     return cur;
   }
 
-  /** Run the built-in response and the author's handler for an event, at the time in states.now. */
-  fire(kind, id) {
-    const s = this.states.handle();
-    const ch = (name, cfg) => { if (!this.states.channels.has(name)) this.states.channels.set(name, new Channel(cfg)); return this.states.channels.get(name); };
-    const hover = ch(`hover:${id}`, { k: 210, c: 22 });
-    const press = ch(`press:${id}`, { k: 520, c: 30 });
-    const clicks = ch(`clicks:${id}`, { mode: 'step' });
-    const on = ch(`on:${id}`, { k: 170, c: 20 });
-    const t = this.states.now;
-    if (kind === 'hover') hover.push(t, { to: 1 });
-    else if (kind === 'leave') hover.push(t, { to: 0 });
-    else if (kind === 'click') {
-      press.push(t, { to: 1 }); press.push(t + 0.13, { to: 0 });
+  warn(text) { const w = `rasm: ${text}`; if (!this.warnings.includes(w)) { this.warnings.push(w); console.warn(w); } }
+
+  /**
+   * Run the built-in response and the author's handler for an event, at the time in states.now.
+   *   hover / leave   the pointer enters or leaves a hero            -> f.hover(id)
+   *   down / up       the button or finger goes down, comes up       -> f.press(id)
+   *   click           a press that was not a drag (or Enter / Space) -> f.clicks(id) + 1, f.on(id) flips
+   * `script: true` marks a step of the scripted demo that is being loaded: it changes the states but tells nobody yet.
+   * `pressed: true` says the click ends a press that was already shown (down, then up), so it needs no tap of its own.
+   */
+  fire(kind, id, { script = false, source = 'pointer', pressed = false } = {}) {
+    const st = this.states, t = st.now;
+    const press = st.channel(`press:${id}`, { k: 520, c: 30 });
+    if (kind === 'hover') st.channel(`hover:${id}`, { k: 210, c: 22 }).push(t, { to: 1 });
+    else if (kind === 'leave') st.channel(`hover:${id}`, { k: 210, c: 22 }).push(t, { to: 0 });
+    else if (kind === 'down') { press.cancel(t); press.push(t, { to: 1 }); }   // a release still pending from the last tap is dropped
+    else if (kind === 'up') {
+      // a quick tap still shows: the press lasts at least 0.13 s
+      let since = press.base ? press.base.since : -Infinity;
+      for (const e of press.events) if (e.t <= t && e.to === 1) since = e.t;
+      press.push(Math.max(t, since + 0.13), { to: 0 }, t);
+    } else if (kind === 'click') {
+      if (!pressed && press.targetAt(t) < 0.5) { press.cancel(t); press.push(t, { to: 1 }); press.push(t + 0.13, { to: 0 }, t); }   // keyboard, or a bare click
+      const clicks = st.channel(`clicks:${id}`, { mode: 'step' }), on = st.channel(`on:${id}`, { k: 170, c: 20 });
       clicks.push(t, { to: clicks.targetAt(t) + 1 });
       on.push(t, { to: on.targetAt(t) > 0.5 ? 0 : 1 });
-    }
+    } else throw new Error(`rasm: there is no event "${kind}". Events: hover, leave, down, up, click.`);
     const handler = this.def.on?.[kind];
-    if (handler) handler(id, s);
-    this.container.dispatchEvent(new CustomEvent(`rasm:${kind}`, { detail: { id, t }, bubbles: true }));
+    if (handler) handler(id, st.handle());
+    if (script) return;
+    st.compact(t);
+    this.emit(kind, id, t, source);
+  }
+
+  /** Tell the page: a bubbling `rasm:<kind>` event on the container. */
+  emit(kind, id, t, source) {
+    this.container.dispatchEvent(new CustomEvent(`rasm:${kind}`, { bubbles: true, detail: { id, t, source, figure: this } }));
   }
 
   // ------------------------------------------------------------------ clock
 
+  /**
+   * Start the live clock. It only runs while the figure can be seen: it sleeps when the figure is scrolled out of
+   * view or the tab is hidden, and carries on from the same moment afterwards.
+   */
   play() {
     if (this.playing) return;
     this.playing = true;
-    this.lastWall = performance.now();
+    if (!this.demoOn) this.states.truncate(this.t);   // the live clock carries on from here: drop what was recorded after it
+    this.lastWall = null;
     const tick = (now) => {
-      if (!this.playing) return;
-      const dt = Math.min(0.1, (now - this.lastWall) / 1000);
+      this.raf = 0;
+      if (!this.playing || this.asleep) return;
+      const dt = this.lastWall === null ? 0 : Math.min(0.1, Math.max(0, (now - this.lastWall) / 1000));
       this.lastWall = now;
+      const before = this.t;
       this.t += dt;
-      if (this.demoOn && this.demoSteps.length && this.t > this.duration) this.t = 0;
+      const looping = this.demoOn && this.loopOn && this.demoEvents.length > 0;
+      if (looping && this.t >= this.duration) this.t %= this.duration;
+      // scripted steps are announced as the clock passes them
+      if (this.demoOn) for (const e of this.demoEvents) {
+        if (this.t >= before ? e.t > before && e.t <= this.t : e.t > before || e.t <= this.t) this.emit(e.kind, e.id, e.t, 'demo');
+      }
       this.tickOrbit?.(dt);
       this.frame(this.t);
       this.raf = requestAnimationFrame(tick);
     };
-    this.raf = requestAnimationFrame(tick);
+    this.loop = () => { if (this.playing && !this.asleep && !this.raf) { this.lastWall = null; this.raf = requestAnimationFrame(tick); } };
+    if (!this.unwatch) this.unwatch = watchVisibility(this);
+    this.loop();
   }
 
-  pause() { this.playing = false; cancelAnimationFrame(this.raf); }
+  pause() { this.playing = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
 
   /** Show the exact frame at time t (seconds). Stops the live clock. Returns when it is on the canvas. */
   seek(t) {
@@ -478,11 +569,15 @@ export class Figure {
     const def = this.def;
     this.states.now = t;
     if (this.resize()) { /* size changed */ }
+    // the last `loopOut` seconds of a looping demo: 0 -> 1
+    const tail = this.demoOn && this.loopOut > 0 ? ramp(t, this.duration - this.loopOut, this.duration, 'linear') : 0;
+    if (this.demoOn && this.demoTurns.length) { const o = demoOrbit(this.demoTurns, t), k = 1 - EASE.inOutQuad(tail); this.orbit.az = o[0] * k; this.orbit.el = o[1] * k; }
     this.placeCamera();
     const { right } = this.cameraBasis();
-    const values = this.states.values(t);
+    const values = this.states.values(t, tail > 0 ? EASE.inOutQuad(tail) : 0);
+    const introT = this.reduced ? Infinity : tail > 0 ? this.introEnd * (1 - tail) : t;
     const f = {
-      t, dt: 0, reduced: this.reduced, intro: this.introEnd > 0 ? clamp(t / this.introEnd) : 1, duration: this.duration,
+      t, dt: 0, reduced: this.reduced, intro: this.introEnd > 0 ? clamp(introT / this.introEnd) : 1, duration: this.duration, demo: this.demoOn,
       s: values, parts: Object.fromEntries(this.named), refs: this.refs,
       hover: (id) => values[`hover:${id}`], press: (id) => values[`press:${id}`], clicks: (id) => Math.round(values[`clicks:${id}`]), on: (id) => values[`on:${id}`],
       ramp, pulse, clamp, lerp, ease: EASE,
@@ -497,37 +592,71 @@ export class Figure {
         if (lift) for (const p of parts) p.offset(0, 0, lift * this.extent);
       }
     }
-    const introT = this.reduced ? Infinity : t;
-    const apply = (p, inherited) => {
+    // one curtain for a whole-figure wipe: every part shares the same range across the view
+    let curtain = null;
+    const sweep = () => {
+      if (!curtain) { const r = span1(this.root, right, true), w = r[1] - r[0]; curtain = [r[0] - w * 0.14, r[1] + w * 0.24]; }
+      return curtain;
+    };
+    const apply = (p, up) => {
       const d = p._d;
-      let alpha = d.alpha * inherited.alpha, draw = d.draw, fill = d.fill * inherited.fill;
-      if (p.introRec) {
-        const pose = introPose(introT, p.introRec);
+      // base: opacity without the intro. alpha: opacity of the lines as drawn. solid: do the faces hide what is behind?
+      let base = d.alpha * up.base, alpha = d.alpha * up.alpha, draw = d.draw, solid = up.solid;
+      // faces cannot be see-through (they are what hides lines), so a faded part's faces go towards the plate colour
+      let fill = d.fill * up.fill * d.alpha * (d.draw < 0.9999 && p.kind === 'solid' ? ramp(d.draw, 0.5, 1, 'linear') : 1);
+      let mode = draw < 0.9999 ? (p.kind === 'stroke' ? 1 : 2) : 0, shared = null;
+      const rec = p.introRec;
+      if (rec && rec.type !== 'none') {
+        const pose = introPose(introT, rec);
         d.x += pose.dx; d.y += pose.dy; d.z += pose.dz;
         d.sx *= pose.scale; d.sy *= pose.scale; d.sz *= pose.scale;
-        alpha *= pose.opacity; draw *= pose.reveal; fill *= pose.fill;
+        alpha *= pose.opacity; solid = solid && pose.solid;
+        if (pose.reveal < 0.9999) {
+          draw *= pose.reveal;
+          if (rec.sweep) { shared = sweep(); mode = 2; } else if (!mode) mode = p.kind === 'stroke' ? 1 : 2;
+        }
+        if (shared && p.fill) {
+          // the faces take their colour just after the curtain has passed the whole part, never before its lines
+          const own = span1(p, right), at = shared[0] + draw * (shared[1] - shared[0]);
+          fill *= ramp(at, own[1], own[1] + (shared[1] - shared[0]) * 0.14, 'outQuad');
+        } else fill *= pose.fill;
       }
-      if (p.hidden) alpha = 0;
-      if (p.isGuide && !p.guideOn) alpha = 0;
+      if (p.hidden) { alpha = 0; base = 0; }
+      if (p.isGuide && !p.guideOn) { alpha = 0; base = 0; }
       if (p.isGuide && !p.isFootprint) alpha *= this.look.stage.grid;
       p.sync();
-      p.node.visible = alpha > 0.002;
+      // a part that is only waiting for its intro may already hide what is behind it (never on a see-through plate)
+      const ghost = alpha <= 0.002 && base > 0.002 && !!solid && !this.transparent && !p.isGuide;
+      p.node.visible = alpha > 0.002 || ghost;
       p.effAlpha = alpha;
       if (p.lines) {
-        const stroke = p.kind === 'stroke';
         for (const m of [p.lines.material, p.echo.material]) {
           const u = m.uniforms;
           u.uOpacity.value = alpha;
           u.uReveal.value = draw;
-          u.uRevealMode.value = draw < 0.9999 ? (stroke ? 1 : 2) : 0;
+          u.uRevealMode.value = draw < 0.9999 ? mode : 0;
+          if (shared && draw < 0.9999) {
+            u.uRevealDir.value.set(right.x, right.y, right.z, (shared[1] - shared[0]) * 0.05);
+            u.uRevealRange.value.set(shared[0], shared[1]);
+          }
         }
-        if (draw < 0.9999 && !stroke) this.wipeRange(p, right);
-        p.echo.visible = !!p.echo.userData.on;
+        if (draw < 0.9999 && mode === 2 && !shared) this.wipeRange(p, right);
+        p.lines.visible = alpha > 0.002;
+        p.echo.visible = alpha > 0.002 && !!p.echo.userData.on;
       }
-      if (p.fill) p.fill.material.uniforms.uMix.value = clamp(fill * (draw < 0.9999 && p.kind === 'solid' ? ramp(draw, 0.5, 1, 'linear') : 1));
-      for (const c of p.children) apply(c, p === this.root ? { alpha: 1, fill: 1 } : { alpha, fill });
+      if (p.fill) {
+        const colour = clamp(fill);
+        p.fill.material.uniforms.uMix.value = colour;
+        // see-through until the intro says the faces have arrived
+        if (p.fillMode !== 'none') p.fill.visible = alpha <= 0.002 ? ghost : !!solid;
+        // faces that have no colour yet must not glow (the look decides which parts glow at all)
+        if (p.glowLook !== this.look) { p.glowLook = this.look; p.glows = p.fill.layers.isEnabled(LAYER.glow); }
+        if (p.glows) { if (colour > 0.004) p.fill.layers.enable(LAYER.glow); else p.fill.layers.disable(LAYER.glow); }
+      }
+      const down = p === this.root ? { base: 1, alpha: 1, fill: 1, solid: 1 } : { base, alpha, fill, solid };
+      for (const c of p.children) apply(c, down);
     };
-    apply(this.root, { alpha: 1, fill: 1 });
+    apply(this.root, { base: 1, alpha: 1, fill: 1, solid: 1 });
     this.root.node.updateWorldMatrix(true, true);
     this.updatePatterns(t);
     this.updateFades();
@@ -589,34 +718,56 @@ export class Figure {
 
   // ------------------------------------------------------------------ scripted cursor
 
+  /** Place the drawn cursor of the scripted demo for time t. A pure function of t, like everything else in a frame. */
   updateCursor(t) {
-    const el = this.cursor;
-    if (!this.demoOn || !this.demoSteps.length) { el.style.display = 'none'; return; }
-    const pts = [];
-    const home = [this.pipe.cssW * 0.82, this.pipe.cssH * 0.86];
-    for (const s of this.demoSteps) {
-      const id = s.click || s.hover || (typeof s.move === 'string' ? s.move : null);
-      let xy = null;
-      if (id) xy = this.locate(id);
-      else if (Array.isArray(s.move)) xy = [s.move[0] * this.pipe.cssW, s.move[1] * this.pipe.cssH];
-      else if (s.leave) xy = home;
-      if (xy) pts.push({ at: s.at, xy, click: !!s.click });
+    const layer = this.cursor, stops = this.demoOn && this.cursorKind ? this.demoStops || [] : [];
+    let i = -1;
+    for (let j = 0; j < stops.length; j++) if (stops[j].dep <= t) i = j;
+    if (i < 0 || (stops[i].exit && t >= stops[i].arrive)) { if (layer.style.display !== 'none') layer.style.display = 'none'; return; }
+    const W = this.pipe.cssW, H = this.pipe.cssH, ui = layer.rasm;
+    const found = new Map();
+    const hero = (id) => {
+      if (!found.has(id)) {
+        let xy = this.locate(id);
+        if (!xy) {   // covered or not drawn yet: aim at the middle of where it is
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (const p of this.heroes.get(id) || []) { const q = this.screenBox(p); if (q) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[2]); y1 = Math.max(y1, q[3]); } }
+          xy = x0 === Infinity ? [W / 2, H / 2] : [(x0 + x1) / 2, (y0 + y1) / 2];
+        }
+        found.set(id, xy);
+      }
+      return found.get(id);
+    };
+    const below = (x) => [clamp(x, W * 0.06, W * 0.96), H + 46];   // just outside the bottom edge
+    const where = (j) => {   // where the target of stop j is at this moment
+      const s = stops[j];
+      if (s.exit) return below((j > 0 ? where(j - 1)[0] : W * 0.6) + W * 0.1);
+      let xy = s.id ? hero(s.id) : [s.xy[0] * W, s.xy[1] * H];
+      for (const g of s.drags || []) {   // a drag that turns the camera: the same pixels a real drag of that angle covers
+        const k = ramp(t, g.t0, g.t1, 'inOutQuad');
+        xy = [xy[0] - (g.az / ORBIT.perPx[0]) * k, xy[1] + (g.el / ORBIT.perPx[1]) * k];
+      }
+      return xy;
+    };
+    const s = stops[i], to = where(i), from = i > 0 ? where(i - 1) : below(to[0] + W * 0.14);
+    const k = ramp(t, s.dep, s.arrive, 'inOutCubic'), bow = Math.sin(Math.PI * k) * 0.06;   // a slight bow, the way a hand moves
+    const x = lerp(from[0], to[0], k) - (to[1] - from[1]) * bow, y = lerp(from[1], to[1], k) + (to[0] - from[0]) * bow;
+    let down = 0, ring = 0, ringAge = 1;
+    for (const q of this.demoPresses) {
+      down = Math.max(down, pulse(t, q.t0 - 0.05, q.t0 + 0.03, q.t1, q.t1 + 0.12, 'outQuad'));
+      if (q.ring && t >= q.t0 && t < q.t0 + 0.5) { ringAge = (t - q.t0) / 0.5; ring = (1 - ringAge) * (1 - ringAge); }
     }
-    if (!pts.length) { el.style.display = 'none'; return; }
-    // travel to each point over the 0.55 s before it
-    let pos = home, down = 0;
-    let prev = { at: -Infinity, xy: home };
-    for (const p of pts) {
-      const k = ramp(t, p.at - 0.55, p.at, 'inOutCubic');
-      if (t >= p.at - 0.55) pos = [lerp(prev.xy[0], p.xy[0], k), lerp(prev.xy[1], p.xy[1], k)];
-      if (p.click) down = Math.max(down, pulse(t, p.at - 0.02, p.at + 0.05, p.at + 0.1, p.at + 0.22, 'outQuad'));
-      if (t < p.at) break;
-      prev = p;
-    }
-    const show = ramp(t, pts[0].at - 0.75, pts[0].at - 0.45, 'outQuad');
-    el.style.display = show > 0.01 ? 'block' : 'none';
-    el.style.opacity = String(show);
-    el.style.transform = `translate(${pos[0].toFixed(2)}px, ${pos[1].toFixed(2)}px) scale(${(1 - 0.14 * down).toFixed(3)})`;
+    const gone = this.loopOut > 0 ? ramp(t, this.duration - this.loopOut, this.duration - this.loopOut * 0.5, 'linear') : 0;
+    layer.style.display = 'block';
+    ui.hand.style.display = this.cursorKind === 'hand' ? 'block' : 'none';
+    ui.arrow.style.display = this.cursorKind === 'arrow' ? 'block' : 'none';
+    ui.pointer.style.opacity = (1 - gone).toFixed(3);
+    // drawn at 30 CSS px in a small frame, larger in a large one (a 1080 px video frame gets about twice that)
+    ui.pointer.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${clamp(Math.min(W, H) / 560, 1, 2.2).toFixed(3)})`;
+    const art = `scale(${(1 - 0.13 * down).toFixed(3)})`;
+    ui.hand.style.transform = art; ui.arrow.style.transform = art;
+    ui.ring.style.opacity = ring.toFixed(3);
+    ui.ring.style.transform = `scale(${(0.3 + 1.2 * EASE.outCubic(ringAge)).toFixed(3)})`;
   }
 
   // ------------------------------------------------------------------ queries
@@ -647,7 +798,10 @@ export class Figure {
     return null;
   }
 
-  /** A point (CSS px) where the hero `id` is really under the pointer, or null when it is fully covered. */
+  /**
+   * A point (CSS px) where the hero `id` is really under the pointer, or null when it is fully covered.
+   * The middle of the hero when that is visible, otherwise the visible point nearest to the middle.
+   */
   locate(id) {
     const parts = this.heroes.get(id);
     if (!parts) return null;
@@ -656,9 +810,14 @@ export class Figure {
     if (x0 === Infinity) return null;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     if (this.pick(cx, cy) === id) return [cx, cy];
-    for (const n of [5, 9]) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const x = x0 + ((i + 0.5) / n) * (x1 - x0), y = y0 + ((j + 0.5) / n) * (y1 - y0);
-      if (this.pick(x, y) === id) return [x, y];
+    for (const n of [5, 9]) {
+      let best = null, bestD = Infinity;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const x = x0 + ((i + 0.5) / n) * (x1 - x0), y = y0 + ((j + 0.5) / n) * (y1 - y0);
+        const d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+        if (d < bestD && this.pick(x, y) === id) { best = [x, y]; bestD = d; }
+      }
+      if (best) return best;
     }
     return null;
   }
@@ -713,16 +872,27 @@ export class Figure {
     };
   }
 
+  /** Stop, let go of the page and free the GPU: the WebGL context is released at once, not when the page is collected. */
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.pause();
     this.detach?.();
+    this.unwatch?.();
     this.ro?.disconnect();
     this.mq?.removeEventListener?.('change', this.onScheme);
     const reg = registry();
     reg.figures = reg.figures.filter((f) => f !== this);
+    if (reg.last === this) reg.last = reg.figures[reg.figures.length - 1] || null;
     for (const p of this.allParts) { p.fill?.geometry.dispose(); p.fill?.material.dispose(); p.lines?.geometry.dispose(); p.lines?.material.dispose(); p.echo?.material.dispose(); }
     this.pipe.dispose();
+    try { this.pipe.gl.forceContextLoss(); } catch { /* the context is already gone */ }
+    this.canvas.width = 1; this.canvas.height = 1;
     this.canvas.remove(); this.cursor.remove();
+    const c = this.container;
+    c.classList.remove('rasm');
+    c.removeAttribute('data-rasm-style'); c.removeAttribute('data-rasm-theme');
+    c.style.background = '';
   }
 }
 
@@ -734,13 +904,172 @@ function niceStep(x) {
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
 }
 
+// ---------------------------------------------------------------- scripted demo: cursor artwork, steps, camera turns
+
+/**
+ * The drawn pointer of the scripted demo. Our own artwork, as vector shapes, so it is crisp at any pixel ratio:
+ * white with a dark edge and a soft shadow, which reads on light and on dark plates.
+ * Returns a clipping layer over the canvas; the pointer inside it can glide in from beyond the edge.
+ */
 function makeCursor() {
-  const el = document.createElement('div');
-  el.className = 'rasm-cursor';
-  el.setAttribute('aria-hidden', 'true');
-  el.style.cssText = 'position:absolute;left:0;top:0;width:28px;height:28px;margin:-3px 0 0 -9px;pointer-events:none;display:none;transform-origin:9px 3px;will-change:transform;z-index:2;';
-  el.innerHTML = '<svg viewBox="0 0 28 28" width="28" height="28" xmlns="http://www.w3.org/2000/svg"><path d="M9 3.2c0-1 .8-1.7 1.7-1.7s1.7.8 1.7 1.7v8.1l.6-.1v-1c0-.9.7-1.6 1.6-1.6s1.6.7 1.6 1.6v1.3l.5-.1c.2-.7.8-1.2 1.6-1.2.9 0 1.6.7 1.6 1.6v1.2c.2-.5.8-.9 1.4-.9.9 0 1.6.7 1.6 1.6v5.6c0 3.9-3.100 7-7 7h-1.700c-2.400 0-4.600-1.200-5.900-3.200l-4.500-6.900c-.5-.8-.3-1.800.5-2.300.700-.5 1.700-.3 2.200.3L9 16.300z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-  return el;
+  const layer = document.createElement('div');
+  layer.className = 'rasm-cursor';
+  layer.setAttribute('aria-hidden', 'true');
+  layer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;display:none;z-index:2;';
+  const INK = '#15151a';
+  // the hand: rounded bars for the pointing finger, three knuckles, the palm and the thumb. Tip of the finger at (11, 2).
+  const bars = '<rect x="8.2" y="1.2" width="5.6" height="17" rx="2.8"/><rect x="13" y="9.4" width="5.2" height="9" rx="2.6"/>'
+    + '<rect x="17.4" y="10.6" width="5" height="9" rx="2.5"/><rect x="21.6" y="12.2" width="4.6" height="8.4" rx="2.3"/>'
+    + '<rect x="8.2" y="13.2" width="18" height="14.6" rx="5.6"/><rect x="3.4" y="14.4" width="5.6" height="10.6" rx="2.8" transform="rotate(-38 8.6 22.6)"/>';
+  const hand = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30" width="30" height="30" style="position:absolute;left:-11px;top:-2px;transform-origin:11px 2px;overflow:visible;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.32))">`
+    + `<g fill="${INK}" stroke="${INK}" stroke-width="2.6" stroke-linejoin="round">${bars}</g><g fill="#fff">${bars}</g>`
+    + `<g stroke="${INK}" stroke-width="1" stroke-linecap="round" opacity=".55"><path d="M13.4 12.6v4.2M17.8 13.4v3.6M22 14.6v3"/></g></svg>`;
+  // the arrow: a plain dart. Its tip is at (3, 2).
+  const arrow = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 26" width="24" height="26" style="position:absolute;left:-3px;top:-2px;transform-origin:3px 2px;overflow:visible;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.32))">`
+    + `<path d="M3 2 L3.4 20.4 L8.6 15.9 L16.4 15.4 Z" fill="#fff" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+  layer.innerHTML = '<div style="position:absolute;left:0;top:0;width:0;height:0;will-change:transform">'
+    + '<div style="position:absolute;left:-19px;top:-19px;width:38px;height:38px;box-sizing:border-box;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(21,21,26,.6),inset 0 0 0 1px rgba(21,21,26,.6);opacity:0"></div>'
+    + hand + arrow + '</div>';
+  const pointer = layer.firstChild;
+  layer.rasm = { pointer, ring: pointer.children[0], hand: pointer.children[1], arrow: pointer.children[2] };
+  return layer;
+}
+
+function cursorKind(v) {
+  if (v === false || v === null || v === '0' || v === 'false' || v === 'none' || v === 'off') return null;
+  if (v === true || v === '1' || v === '' || v === 'hand') return 'hand';
+  if (v === 'arrow') return 'arrow';
+  throw new Error(`rasm: cursor must be 'hand', 'arrow' or false (no drawn cursor), got ${JSON.stringify(v)}.`);
+}
+
+const STEP_ACTIONS = ['hover', 'click', 'hold', 'move', 'leave', 'turn'];
+const STEP_KEYS = ['at', ...STEP_ACTIONS, 'dur', 'stay', 'from'];
+const TRAVEL = 0.6, EXIT = 0.55, TAP = 0.13;
+
+/**
+ * Check a `demo` list and turn it into what a frame needs:
+ *   events   [{ t, kind, id }]                 hover, leave, down, up, click: the same events a real pointer makes
+ *   stops    [{ id | xy | exit, dep, arrive }] where the drawn cursor goes: it sets off at `dep` and is there at `arrive`
+ *   presses  [{ t0, t1, ring }]                when the cursor is pressed down
+ *   turns    [{ t0, t1, stay, az, el }]        camera turns made by dragging
+ */
+export function compileDemo(list, { heroes, duration }) {
+  const say = (v) => JSON.stringify(v);
+  const heroList = heroes.length ? heroes.map((h) => `"${h}"`).join(', ') : '(none: call .hero() on a part)';
+  const steps = list.map((raw, i) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`rasm: demo step ${i + 1} must be an object like { at: 2, click: "lid" }, got ${say(raw)}.`);
+    for (const key of Object.keys(raw)) if (!STEP_KEYS.includes(key)) throw new Error(`rasm: demo step ${say(raw)} has an unknown key "${key}". A step is { at: seconds } plus one of ${STEP_ACTIONS.join(', ')}; hold and turn also take dur, turn takes stay and from.`);
+    if (typeof raw.at !== 'number' || !Number.isFinite(raw.at) || raw.at < 0) throw new Error(`rasm: every demo step needs a time in seconds, like { at: 2, click: "lid" }. Got ${say(raw)}.`);
+    const acts = STEP_ACTIONS.filter((a) => raw[a] !== undefined);
+    if (acts.length === 0) throw new Error(`rasm: demo step at ${raw.at}s does nothing. Add one of: ${STEP_ACTIONS.join(', ')}.`);
+    if (acts.length > 1) throw new Error(`rasm: demo step at ${raw.at}s does ${acts.join(' and ')} at once. Write one step for each, each with its own time.`);
+    const act = acts[0], v = raw[act], at = raw.at;
+    const point = (q, what) => { if (!Array.isArray(q) || q.length !== 2 || !q.every((n) => typeof n === 'number' && n >= 0 && n <= 1)) throw new Error(`rasm: demo step at ${at}s: ${what} must be [x, y] between 0 and 1 (0, 0 is the top left of the frame), got ${say(q)}.`); return q; };
+    const isHero = (id) => { if (!heroes.includes(id)) throw new Error(`rasm: demo step at ${at}s refers to hero "${id}", but the heroes are: ${heroList}.`); return id; };
+    if (act === 'hover' || act === 'click' || act === 'hold') { if (typeof v !== 'string') throw new Error(`rasm: demo step at ${at}s: ${act} takes a hero id (${heroList}), got ${say(v)}.`); isHero(v); }
+    else if (act === 'move') { if (typeof v === 'string') isHero(v); else point(v, 'move takes a hero id or a point; a point'); }
+    else if (act === 'leave') { if (v !== true) throw new Error(`rasm: demo step at ${at}s: write leave: true (got ${say(v)}). To move somewhere else use move: [x, y].`); }
+    else if (act === 'turn') {
+      if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) throw new Error(`rasm: demo step at ${at}s: turn takes [azimuth, elevation] in degrees, like turn: [-25, 6], got ${say(v)}.`);
+      if (Math.abs(v[0]) > ORBIT.az || v[1] > ORBIT.up || v[1] < -ORBIT.down) throw new Error(`rasm: demo step at ${at}s: turn ${say(v)} is further than a drag can go. Azimuth is limited to -${ORBIT.az}..${ORBIT.az} degrees and elevation to -${ORBIT.down}..${ORBIT.up}.`);
+      if (raw.from !== undefined) point(raw.from, 'from');
+      if (raw.stay !== undefined && !(typeof raw.stay === 'number' && raw.stay >= 0)) throw new Error(`rasm: demo step at ${at}s: stay must be zero or more seconds, got ${say(raw.stay)}.`);
+    }
+    if (raw.dur !== undefined && act !== 'hold' && act !== 'turn') throw new Error(`rasm: demo step at ${at}s: dur only applies to hold and turn, not to ${act}.`);
+    if (raw.dur !== undefined && !(typeof raw.dur === 'number' && raw.dur > 0 && Number.isFinite(raw.dur))) throw new Error(`rasm: demo step at ${at}s: dur must be a positive number of seconds, got ${say(raw.dur)}.`);
+    if ((raw.stay !== undefined || raw.from !== undefined) && act !== 'turn') throw new Error(`rasm: demo step at ${at}s: stay and from only apply to turn, not to ${act}.`);
+    const dur = act === 'hold' ? raw.dur ?? 0.8 : act === 'turn' ? raw.dur ?? 0.9 : act === 'click' ? TAP : 0;
+    if (at + dur > duration + 1e-9) throw new Error(`rasm: demo step at ${at}s${dur ? ` (it lasts ${round(dur)}s)` : ''} runs past the end of the loop (duration ${duration}s). Set duration to at least ${round(at + dur + 1, 1)} or move the step earlier.`);
+    return { ...raw, act, dur, i };
+  }).sort((a, b) => a.at - b.at || a.i - b.i);
+
+  const events = [], stops = [], presses = [], turns = [];
+  let hover = null, busy = 0, inside = false;
+  const leave = (t) => { if (hover) { events.push({ t, kind: 'leave', id: hover }); hover = null; } };
+  // send the cursor somewhere so that it is there at `at`; returns when it sets off
+  const go = (at, target) => {
+    const last = stops[stops.length - 1];
+    if (inside && last && ((target.id && last.id === target.id) || (target.xy && last.xy && !last.drags && last.xy[0] === target.xy[0] && last.xy[1] === target.xy[1]))) return at;
+    const dep = Math.max(busy, at - (inside ? TRAVEL : TRAVEL + 0.15), 0);
+    stops.push({ ...target, dep, arrive: at });
+    inside = true;
+    return dep;
+  };
+  const onto = (at, id) => { if (hover !== id) { leave(go(at, { id })); events.push({ t: at, kind: 'hover', id }); hover = id; } };
+  for (const s of steps) {
+    const at = s.at;
+    if (at < busy - 1e-9) throw new Error(`rasm: demo step at ${at}s (${s.act}) starts before the step before it has finished (at ${round(busy)}s). Move it to ${round(busy, 2)}s or later.`);
+    if (s.act === 'hover') onto(at, s.hover);
+    else if (s.act === 'move') { if (typeof s.move === 'string') onto(at, s.move); else leave(go(at, { xy: s.move })); }
+    else if (s.act === 'click') { onto(at, s.click); events.push({ t: at, kind: 'click', id: s.click }); presses.push({ t0: at, t1: at + TAP, ring: true }); }
+    else if (s.act === 'hold') {
+      onto(at, s.hold);
+      events.push({ t: at, kind: 'down', id: s.hold }, { t: at + s.dur, kind: 'up', id: s.hold }, { t: at + s.dur, kind: 'click', id: s.hold, pressed: true });
+      presses.push({ t0: at, t1: at + s.dur, ring: true });
+    } else if (s.act === 'leave') {
+      if (!inside) throw new Error(`rasm: demo step at ${at}s leaves, but the cursor is not in the frame at that point. Remove the step, or put a hover, click or move before it.`);
+      leave(at); stops.push({ exit: true, dep: at, arrive: at + EXIT }); inside = false;
+    } else if (s.act === 'turn') {
+      // a drag on empty ground: from `from`, from where the cursor already rests, or from a default spot low in the frame
+      let stop = stops[stops.length - 1];
+      if (s.from || !(inside && stop && stop.xy)) { leave(go(at, { xy: s.from || [0.5, 0.86] })); stop = stops[stops.length - 1]; }
+      (stop.drags || (stop.drags = [])).push({ t0: at, t1: at + s.dur, az: s.turn[0], el: s.turn[1] });
+      turns.push({ t0: at, t1: at + s.dur, stay: s.stay ?? 0.7, az: s.turn[0], el: s.turn[1] });
+      presses.push({ t0: at, t1: at + s.dur, ring: false });
+    }
+    busy = Math.max(busy, at + (s.act === 'leave' ? EXIT : s.dur));
+  }
+  events.sort((a, b) => a.t - b.t);   // stable: a hover stays ahead of the click at the same instant
+  const plan = {
+    steps, events, stops, presses, turns, first: steps.length ? steps[0].at : Infinity, busyUntil: busy,
+    get inside() { return inside; },
+    /** Take the cursor out of the frame at time t (used to end a loop the author left open). */
+    exit(t) { leave(t); stops.push({ exit: true, dep: t, arrive: t + EXIT }); inside = false; },
+  };
+  return plan;
+}
+
+/** Camera turn [azimuth, elevation] of the scripted drags at time t: each one eases out, stays, and eases back. */
+export function demoOrbit(turns, t) {
+  let az = 0, el = 0;
+  for (const u of turns) {
+    const w = ramp(t, u.t0, u.t1, 'inOutQuad') * (1 - ramp(t, u.t1 + u.stay, u.t1 + u.stay + 0.9, 'inOutCubic'));
+    az += u.az * w; el += u.el * w;
+  }
+  return [clamp(az, -ORBIT.az, ORBIT.az), clamp(el, -ORBIT.down, ORBIT.up)];
+}
+
+// ---------------------------------------------------------------- intro helpers
+
+const INTRO_KEYS = ['type', 'dur', 'stagger', 'delay', 'from', 'dist', 'out'];
+
+/** Check the numbers of an intro setting. `whole` is true for the figure's own `intro`, false for a part's. */
+function checkIntro(o, what, whole) {
+  if (o.type !== undefined && !INTROS.includes(o.type)) throw new Error(`rasm: ${what} has an unknown type ${JSON.stringify(o.type)}. Intros: ${INTROS.join(', ')}.`);
+  for (const key of Object.keys(o)) if (!INTRO_KEYS.includes(key) || (!whole && (key === 'stagger' || key === 'out'))) throw new Error(`rasm: ${what} has an unknown setting "${key}". Settings: ${(whole ? INTRO_KEYS : INTRO_KEYS.filter((q) => q !== 'stagger' && q !== 'out')).join(', ')}.`);
+  for (const key of ['dur', 'stagger', 'delay', 'dist']) if (o[key] !== undefined && !(typeof o[key] === 'number' && o[key] >= 0 && Number.isFinite(o[key]))) throw new Error(`rasm: ${what}: ${key} must be a number, zero or more, got ${JSON.stringify(o[key])}.`);
+  if (o.out !== undefined && o.out !== false && !(typeof o.out === 'number' && o.out >= 0 && Number.isFinite(o.out))) throw new Error(`rasm: ${what}: out must be a number of seconds, or false for a loop that cuts, got ${JSON.stringify(o.out)}.`);
+  if (o.from !== undefined) unit3(o.from, what);
+}
+
+function unit3(v, what = 'intro') {
+  const ok = Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+  const len = ok ? Math.hypot(v[0], v[1], v[2]) : 0;
+  if (!(len > 1e-9)) throw new Error(`rasm: ${what}: from must be a direction [x, y, z] such as [0, 0, 1] (from above), got ${JSON.stringify(v)}.`);
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+/** Extent [lo, hi] of a part (and its children) along a direction, at the current pose. */
+function span1(part, dir, skipGuides = false) {
+  let lo = Infinity, hi = -Infinity;
+  part.eachPoint((x, y, z) => { const v = x * dir.x + y * dir.y + z * dir.z; if (v < lo) lo = v; if (v > hi) hi = v; }, { skipGuides });
+  return lo === Infinity ? [0, 0] : [lo, hi];
+}
+
+/** Box [x0, x1, y0, y1] of a part in the view plane spanned by `right` and `up`. */
+function span2(part, right, up, skipGuides = false) {
+  const a = span1(part, right, skipGuides), b = span1(part, up, skipGuides);
+  return [a[0], a[1], b[0], b[1]];
 }
 
 /** Mount a figure definition into an element. */
