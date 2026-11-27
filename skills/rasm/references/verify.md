@@ -19,7 +19,9 @@ It writes three things:
 - `<dir>/.rasm/verify/sheet.png`: every frame it looked at, labelled. **Open it and look.**
 - `<dir>/.rasm/verify/report.json`: every check with what was measured, what was expected, where and the fix.
 - `<dir>/rasm.verify.json`: the stamp. The hash of the source, the engine and verifier versions, the result, and the
-  ids of checks that failed, warned or were skipped. It only changes when one of those does.
+  ids of checks that failed, warned or were skipped. It only changes when one of those does. A run with `--quick`
+  or `--styles` is a partial run: the report says so, and the stamp carries a `partial` list of what was left out.
+  Only a stamp without that list records a full verification.
 
 ## How to use it
 
@@ -27,7 +29,9 @@ It writes three things:
    the full run is required before you call the figure done.
 2. Read every FAIL and WARN. Each one says what was expected, what was measured, where (time, part, edge) and a
    fix. Fix the first failure first: later ones often follow from it, and later stages are skipped when an earlier
-   one makes them meaningless (a skip always says why).
+   one makes them meaningless (a skip always says why). "Where: figure.js line N" is always a line of your file;
+   an error in the definition itself (an unknown field, a wrong value) has no line and names the field instead.
+   A figure that did not load is shown by its folder: `rasm verify  lamp (did not load)`.
 3. Look at the sheet. Passing means "nothing measurable is wrong". Only looking tells you whether it reads as the
    object (see "What it cannot see").
 4. If the same check still fails after three attempts, stop. Show the person you work for the message and the

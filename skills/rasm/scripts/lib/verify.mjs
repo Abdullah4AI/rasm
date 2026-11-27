@@ -19,7 +19,7 @@
 // test/verifier/ holds the answer key this file is graded by; test/verifier/README.md lists what it cannot catch.
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openSession, resolveFigure, ToolError } from './session.mjs';
 import { decodePng, encodePng, blank, blit, shrink, label } from './png.mjs';
@@ -180,8 +180,17 @@ function describeFault(f, margin, pad) {
   };
 }
 
-const lineIn = (errors, file) => {
-  const re = new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(\\d+)(?::\\d+)?`);
+/**
+ * The line of the author's file that an error passed through, or null when its stack does not touch that file.
+ * `origin` is the address the figure was served from (http://127.0.0.1:port): the figure is the file at its root.
+ * The engine has a figure.js of its own (served under /__rasm/src/), and an error it throws while checking the
+ * definition has only engine lines in its stack: those are never reported as a place in the author's file.
+ */
+export const lineIn = (errors, file, origin) => {
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const host = origin ? esc(origin.replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '')) : '(?:localhost|\\d+\\.\\d+\\.\\d+\\.\\d+)(?::\\d+)?';
+  // "http://host:port/figure.js:12:5" in a stack, or "(host:port/figure.js:12)" as the browser driver writes an uncaught error
+  const re = new RegExp(`(?:^|[\\s(/])${host}/${esc(file)}:(\\d+)(?::\\d+)?`, 'm');
   for (const e of errors) { const m = re.exec(e); if (m) return +m[1]; }
   return null;
 };
@@ -217,9 +226,16 @@ export async function verify(target, opts = {}) {
   const add = (id, stage, status, title, detail = '', fix = '', extra = {}) => { checks.push({ id, stage, status, title, detail, fix, ...extra }); return status; };
   const skip = (id, stage, title, why) => add(id, stage, 'skip', title, why);
   const failed = (id) => checks.some((c) => c.id === id && c.status === 'fail');
+  // What this run did not look at. A pass of a partial run is not a verification of the figure, and the stamp says so.
+  const partial = [];
+  if (opts.quick) partial.push('--quick: the interaction stage (a real mouse, the keyboard, reduced motion, a phone-sized frame) was not run');
+  if (opts.styles) {
+    const left = ALL_STYLES.filter((name) => !opts.styles.includes(name));
+    if (left.length) partial.push(`--styles ${opts.styles.join(',')}: ${left.length} of ${ALL_STYLES.length} styles were not looked at (${left.join(', ')})`);
+  }
   const report = {
-    figure: null, file: fig.file, dir: out, verifier: VERIFIER_VERSION, engine: null, browser: null, when: new Date().toISOString(),
-    result: 'fail', counts: {}, checks, sheet: null, measures, limits: LIMITS, seconds: 0,
+    figure: null, name: fig.name === 'figure.js' ? basename(fig.dir) : fig.name, file: fig.file, dir: out, verifier: VERIFIER_VERSION, engine: null, browser: null, when: new Date().toISOString(),
+    result: 'fail', counts: {}, checks, partial, sheet: null, measures, limits: LIMITS, seconds: 0,
   };
   const finish = () => {
     report.counts = { pass: 0, warn: 0, fail: 0, skip: 0 };
@@ -235,6 +251,7 @@ export async function verify(target, opts = {}) {
         failed: checks.filter((c) => c.status === 'fail').map((c) => c.id), warned: checks.filter((c) => c.status === 'warn').map((c) => c.id),
         skipped: checks.filter((c) => c.status === 'skip').map((c) => c.id),
       };
+      if (partial.length) stamp.partial = partial;   // only a partial run has the field, so the stamp of a full run keeps its shape
       // The stamp says "this exact source was verified, with this result". If nothing but the time has changed since
       // the last run, keep the old time: verifying again must not make a clean checkout look modified.
       const stampFile = join(fig.dir, 'rasm.verify.json');
@@ -287,7 +304,7 @@ export async function verify(target, opts = {}) {
       return finish();
     }
     if (!loaded.ok) {
-      const line = lineIn(loaded.errors, fig.name);
+      const line = lineIn(loaded.errors, fig.name, s.server.url);
       add('load.ready', 'load', 'fail', 'The figure did not load',
         `${loaded.error || 'Unknown error.'}${line ? `\nWhere: ${fig.name} line ${line}.` : ''}${loaded.failed.length ? `\nFailed requests: ${loaded.failed.slice(0, 3).join(' | ')}` : ''}`,
         /^rasm:/.test(loaded.error || '') ? 'The message comes from the engine and names what to change. Fix it in figure.js and run verify again.'
@@ -324,7 +341,7 @@ export async function verify(target, opts = {}) {
     drain();
     const details = await s.page.eval(DETAILS).catch(() => null);
     const updateThrew = (error, t) => {
-      const line = lineIn(consoleErrors, fig.name);
+      const line = lineIn(consoleErrors, fig.name, s.server.url);
       add('structure.update', 'structure', 'fail', 'update() threw an error', `${error}${line ? `\nWhere: ${fig.name} line ${line}.` : ''}\nFirst seen at ${sec(t)}. update(f) runs for every frame; after an error the parts stay wherever they were, so the frame, look and interaction checks were not run.`,
         'Fix that line. Usual causes: a misspelt method (offset, turn, grow, alpha, draw), a part that was not returned from build() so `f.refs` does not have it, or an index past the end of a list.', { t, ...(line ? { line } : {}) });
     };
@@ -885,7 +902,8 @@ export function contactSheet(frames, { cols = 4, cell = 450 } = {}) {
 export function formatReport(report, { cwd = process.cwd() } = {}) {
   const mark = { pass: 'ok  ', warn: 'WARN', fail: 'FAIL', skip: 'skip' };
   const lines = [];
-  lines.push(`rasm verify  ${report.figure || '(not loaded)'}   ${report.result.toUpperCase()}   ${report.counts.pass} ok, ${report.counts.warn} warnings, ${report.counts.fail} failures${report.counts.skip ? `, ${report.counts.skip} skipped` : ''}   ${report.seconds}s`);
+  // a figure that did not load has no id to show: its folder says which one it is
+  lines.push(`rasm verify  ${report.figure || `${report.name ? report.name + ' ' : ''}(did not load)`}   ${report.result.toUpperCase()}   ${report.counts.pass} ok, ${report.counts.warn} warnings, ${report.counts.fail} failures${report.counts.skip ? `, ${report.counts.skip} skipped` : ''}   ${report.seconds}s`);
   let stage = '';
   for (const c of report.checks) {
     if (c.stage !== stage) { stage = c.stage; lines.push(`\n[${stage}]`); }
@@ -898,6 +916,7 @@ export function formatReport(report, { cwd = process.cwd() } = {}) {
   if (report.sheet) lines.push(`\nLook at the frames: ${relative(cwd, report.sheet) || report.sheet}`);
   else lines.push('');
   if (report.dir) lines.push(`Report: ${relative(cwd, join(report.dir, 'report.json'))}`);
+  if (report.partial && report.partial.length) lines.push(`\nA partial run${report.result === 'pass' ? ': this pass is not a full verification' : ''}.\n${report.partial.map((p) => `  ${p}`).join('\n')}\nRun \`rasm verify\` without ${report.partial.length > 1 ? 'those options' : 'that option'} before you call the figure done.`);
   if (report.result === 'fail') lines.push('\nFix the failures above and run verify again. After three rounds without progress, stop and show the report to the person you are working for.');
   return lines.join('\n');
 }
