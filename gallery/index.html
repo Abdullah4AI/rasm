@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rasm gallery</title>
+<meta name="description" content="Interactive 3D line illustrations drawn in three.js by a coding agent. Hover and click the coloured part; drag to turn.">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f4f5; --card: #ffffff; --ink: #18181b; --mute: #6b6b74; --line: #e2e2e6; --chip: #ececef; --on: #18181b; --on-ink: #ffffff;
+  }
+  :root[data-theme="dark"] { --bg: #0b0b0c; --card: #121214; --ink: #f1f1f3; --mute: #9a9aa3; --line: #26262b; --chip: #1c1c20; --on: #f1f1f3; --on-ink: #111113; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { max-width: 1240px; margin: 0 auto; padding: 44px 24px 8px; }
+  h1 { font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 6px; font-weight: 650; }
+  h1 span { color: var(--mute); font-weight: 400; }
+  header p { margin: 0; color: var(--mute); max-width: 62ch; }
+  .bar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .bar-in { max-width: 1240px; margin: 0 auto; padding: 12px 24px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+  .group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .label { color: var(--mute); font-size: 12px; margin-right: 4px; }
+  button.chip { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px; border: 1px solid transparent; background: var(--chip); color: var(--ink); cursor: pointer; }
+  button.chip:hover { border-color: var(--line); }
+  button.chip[aria-pressed="true"] { background: var(--on); color: var(--on-ink); }
+  button.swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--card); outline: 1px solid var(--line); cursor: pointer; padding: 0; }
+  button.swatch[aria-pressed="true"] { outline: 2px solid var(--ink); }
+  input[type="color"] { width: 26px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; }
+  main { max-width: 1240px; margin: 0 auto; padding: 22px 24px 64px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; }
+  article { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .stage { aspect-ratio: 4 / 3; width: 100%; }
+  .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+  .meta b { font-weight: 600; font-size: 14px; }
+  .meta a { color: var(--mute); font-size: 12.5px; text-decoration: none; white-space: nowrap; }
+  .meta a:hover { color: var(--ink); text-decoration: underline; }
+  .empty { grid-column: 1 / -1; color: var(--mute); padding: 40px 0; }
+  footer { max-width: 1240px; margin: 0 auto; padding: 0 24px 48px; color: var(--mute); font-size: 13px; }
+  footer a { color: inherit; }
+  @media (max-width: 520px) { main { grid-template-columns: 1fr; padding: 16px 14px 48px; } header { padding: 28px 14px 6px; } .bar-in { padding: 10px 14px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rasm <span>gallery</span></h1>
+  <p>Every drawing here is one small JavaScript module, drawn live. Hover or press the coloured part, drag to turn, and switch the look for all of them at once.</p>
+</header>
+<div class="bar"><div class="bar-in">
+  <div class="group" id="styles" role="group" aria-label="Style"><span class="label">Style</span></div>
+  <div class="group" id="themes" role="group" aria-label="Theme"><span class="label">Theme</span></div>
+  <div class="group" id="accents" role="group" aria-label="Accent colour"><span class="label">Accent</span></div>
+  <div class="group"><button class="chip" id="demo" aria-pressed="false">Play demo</button></div>
+</div></div>
+<main id="grid"><p class="empty">Loading figures…</p></main>
+<footer>Made with <a href="../README.md">Rasm</a>. Each figure passes the bundled verifier before it is added here.</footer>
+
+<script type="module">
+  import { mount, STYLE_NAMES } from '../skills/rasm/engine/rasm.js';
+
+  const ACCENTS = ['#f5821f', '#2f6bff', '#12b76a', '#e5484d', '#8b5cf6', '#111827'];
+  const state = { style: null, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', accent: null, demo: false };
+  const cards = [];   // { el, stage, def, figure }
+
+  const chip = (parent, text, pressed, onClick, cls = 'chip') => {
+    const b = document.createElement('button');
+    b.className = cls; b.type = 'button'; b.setAttribute('aria-pressed', String(pressed));
+    if (cls === 'chip') b.textContent = text; else { b.style.background = text; b.title = text; b.setAttribute('aria-label', `Accent ${text}`); }
+    b.addEventListener('click', () => onClick(b));
+    parent.appendChild(b);
+    return b;
+  };
+  const press = (group, on) => { for (const b of group.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === on)); };
+
+  const stylesEl = document.getElementById('styles');
+  chip(stylesEl, 'As designed', true, (b) => { state.style = null; press(stylesEl, b); apply(); });
+  for (const name of STYLE_NAMES) chip(stylesEl, name, false, (b) => { state.style = name; press(stylesEl, b); apply(); });
+
+  const themesEl = document.getElementById('themes');
+  for (const t of ['light', 'dark']) chip(themesEl, t, t === state.theme, (b) => { state.theme = t; press(themesEl, b); apply(); });
+
+  const accentsEl = document.getElementById('accents');
+  chip(accentsEl, 'As designed', true, (b) => { state.accent = null; press(accentsEl, b); apply(); });
+  for (const c of ACCENTS) chip(accentsEl, c, false, (b) => { state.accent = c; press(accentsEl, b); apply(); }, 'swatch');
+  const picker = Object.assign(document.createElement('input'), { type: 'color', value: '#f5821f', title: 'Pick any colour' });
+  picker.setAttribute('aria-label', 'Pick any accent colour');
+  picker.addEventListener('input', () => { state.accent = picker.value; press(accentsEl, null); apply(); });
+  accentsEl.appendChild(picker);
+
+  const demoBtn = document.getElementById('demo');
+  demoBtn.addEventListener('click', () => { state.demo = !state.demo; demoBtn.setAttribute('aria-pressed', String(state.demo)); apply(true); });
+
+  function settings(card) {
+    return { style: state.style || card.def.style || 'ink', theme: state.theme, accent: state.accent || card.def.accent || '#f5821f', demo: state.demo };
+  }
+  function apply(restart = false) {
+    document.documentElement.dataset.theme = state.theme;
+    for (const card of cards) {
+      if (!card.figure) continue;
+      card.figure.set(settings(card));
+      if (restart) { card.figure.seek(0); card.figure.play(); }
+    }
+  }
+
+  // Figures mount when they scroll into view and are released when they leave, so the page never holds more
+  // WebGL contexts than fit on screen.
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const card = cards.find((c) => c.el === e.target);
+      if (!card) continue;
+      if (e.isIntersecting && !card.figure) {
+        try { card.figure = mount(card.stage, card.def, { url: false, ...settings(card) }); }
+        catch (err) { card.stage.textContent = String(err.message || err); }
+      } else if (!e.isIntersecting && card.figure) { card.figure.dispose(); card.figure = null; }
+    }
+  }, { rootMargin: '300px 0px' });
+
+  const grid = document.getElementById('grid');
+  try {
+    const list = await (await fetch('../examples/index.json')).json();
+    grid.textContent = '';
+    for (const item of list) {
+      const mod = await import(`../examples/${item.id}/figure.js`);
+      const el = document.createElement('article');
+      const stage = document.createElement('div'); stage.className = 'stage';
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const name = document.createElement('b'); name.textContent = item.name || item.id;
+      const link = document.createElement('a'); link.href = `../examples/${item.id}/figure.js`; link.textContent = 'source';
+      meta.append(name, link); el.append(stage, meta); grid.appendChild(el);
+      const card = { el, stage, def: mod.default, figure: null };
+      cards.push(card);
+      seen.observe(el);
+    }
+    apply();
+  } catch (err) {
+    grid.innerHTML = '';
+    const p = document.createElement('p'); p.className = 'empty';
+    p.textContent = `Could not load the examples (${err.message}). Serve the repository root with any static server and open /gallery/.`;
+    grid.appendChild(p);
+  }
+</script>
+</body>
+</html>
