@@ -177,6 +177,8 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
     // Containers and root shells cannot use the sandbox; a small /dev/shm crashes tabs.
     os === 'linux' || process.env.RASM_NO_SANDBOX ? '--no-sandbox' : '',
     os === 'linux' ? '--disable-dev-shm-usage' : '',
+    // extra switches for unusual machines, e.g. RASM_CHROME_ARGS="--use-angle=swiftshader" to draw without a GPU
+    ...(process.env.RASM_CHROME_ARGS || '').split(/\s+/),
     ...args, 'about:blank',
   ].filter(Boolean);
 
