@@ -976,9 +976,18 @@ export function loft(sections, o) {
   };
   const asked = o.steps === undefined ? 0 : whole(o.steps, 'loft steps', 1);
   const stepsFor = (k) => (o.smooth ? asked || Math.max(6, Math.min(12, warp(k))) : Math.max(1, Math.min(asked || 8, warp(k))));
-  const slope = (k, i, c) => {      // Catmull-Rom tangent of point i at section k, per unit of z
-    const a = Math.max(0, k - 1), b = Math.min(S - 1, k + 1);
-    return (rings[b].pts[i][c] - rings[a].pts[i][c]) / (rings[b].z - rings[a].z);
+  // Tangent of point i at section k, per unit of z: a monotone (Fritsch-Carlson) tangent, so the curve never
+  // overshoots a section. Between two equal sections it stays straight, and at a shoulder it does not swing
+  // past it (a Catmull-Rom tangent pinched a thin neck after a wide body to a thread).
+  const slope = (k, i, c) => {
+    const diff = (a) => (rings[a + 1].pts[i][c] - rings[a].pts[i][c]) / (rings[a + 1].z - rings[a].z);
+    if (k === 0) return diff(0);
+    if (k === S - 1) return diff(S - 2);
+    const dl = diff(k - 1), dr = diff(k);
+    if (dl * dr <= 0) return 0;
+    const hl = rings[k].z - rings[k - 1].z, hr = rings[k + 1].z - rings[k].z;
+    const w1 = 2 * hr + hl, w2 = hr + 2 * hl;
+    return (w1 + w2) / (w1 / dl + w2 / dr);
   };
   const fine = [];
   for (let k = 0; k + 1 < S; k++) {

@@ -133,7 +133,8 @@ k.lathe([[0.3, 0], [1, 0], [1, 0.6], [0.3, 0.6]], { angle: 270 });
 **`k.loft`** Sections are joined in order of z. Each outline is walked from the point straight to the right of its
 centre, and points the same fraction of the way round are joined, so corners stay sharp and a section given
 `rotate` carries its corners round with it. `scale: 0` ends in a point. `smooth: true` curves the walls through the
-sections (it can bulge a little past them); without it the walls between two sections are straight.
+sections without swinging past them (two equal sections in a row keep a straight wall between them); without it the
+walls between two sections are straight.
 
 ```js
 k.loft([{ shape: k.rect(1.4, 1.4), z: 0 }, { shape: k.rect(1.4, 1.4), z: 2, rotate: 45 }]);
