@@ -2,7 +2,7 @@
 
 Putting a figure in a page: the plain page, `mount()` and its options, the `<rasm-figure>` element, an iframe, URL
 parameters, sizing, theming from the host page, events and disposal.
-Every code block on this page is run by `test/motion/browser.test.mjs`.
+Every code block on this page is run by the project's test suite, so what it shows is what the engine does.
 
 ## The plain page
 

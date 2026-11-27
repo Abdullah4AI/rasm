@@ -1,7 +1,7 @@
 # Recipes
 
 Small complete figures for the moves that come up again and again. Each one is a whole `figure.js`; copy the
-pattern, not the object. Every block on this page goes through `rasm verify` in the test suite (`test/docs`) and
+pattern, not the object. Every block on this page goes through `rasm verify` in the project's test suite and
 must pass with no failure and no warning, so what is here works as it stands.
 
 ## A hinged lid (pivot, toggle, fit, a child that stands on its parent)
@@ -95,6 +95,46 @@ export default {
   demo: [{ at: 1.8, hover: 'dial' }, { at: 2.3, click: 'dial' }, { at: 3.0, click: 'dial' }, { at: 3.7, click: 'dial' }, { at: 4.8, leave: true }],
 };
 ```
+
+## One click plays a sequence (`f.since`, pulses)
+
+A press that comes down once, a rocket that lifts off and lands, an arm that digs: the click starts a clock, and
+`update` reads the pose from it. `f.since(id)` is that clock: the seconds since the hero was last clicked, and
+`Infinity` before the first click. Write the sequence so that it ends in the rest pose (pulses, ramps that come
+back): then "never clicked" and "finished" are the same picture, and a looping video closes by itself. Make the
+loop (`duration`, or the last demo step) long enough for the sequence to finish.
+
+```js
+export default {
+  id: 'stamp-press',
+  title: 'A press that stamps once each time it is clicked',
+  style: 'spot',
+  accent: '#f5821f',
+
+  build(k) {
+    const base = k.box(3.2, 2.2, 0.3, { r: 0.2 }).name('base');
+    k.box(0.4, 0.4, 2.4).on(base, 0, 0.8).name('post');
+    k.box(0.5, 1.6, 0.3).at(0, 0.2, 2.1).name('arm');                      // passes through the post
+    k.cylinder(0.12, 0.85).at(0, -0.5, 1.25).name('shaft');               // hidden inside the ram until it goes down
+    const ram = k.cylinder(0.45, 0.9, { round: 0.05 }).at(0, -0.5, 1.2).name('ram').hero();
+    k.cylinder(0.6, 0.12).on(base, 0, -0.5).name('pad');
+    return { ram };
+  },
+
+  update(f) {
+    const t = f.since('ram');                        // seconds since the last click; Infinity before the first
+    // f.pulse(t, t0, t1, t2, t3) rises from t0 to t1 and falls from t2 to t3: down fast, a short hold, back up
+    const down = f.pulse(t, 0, 0.25, 0.45, 0.95);
+    f.refs.ram.offset(0, 0, 0.04 * f.hover('ram') - 0.75 * down);
+  },
+
+  demo: [{ at: 2.0, hover: 'ram' }, { at: 2.6, click: 'ram' }, { at: 4.2, click: 'ram' }, { at: 5.6, leave: true }],
+};
+```
+
+A wheel that turns a few times and stops is the same idea with whole turns, so the end is the rest pose again:
+`wheel.turn(0, 720 * f.ease.outCubic(f.clamp(f.since('wheel') / 2.5)), 0)`. A click while it is playing starts
+the sequence again from its beginning. For a state that should stay (a door left open) use `f.on(id)` instead.
 
 ## Something that keeps turning (the clock, a sum over time, reduced motion)
 

@@ -82,9 +82,13 @@ const quote = (names, max = 4) => names.slice(0, max).map((n) => `"${n}"`).join(
 
 // ---------------------------------------------------------------- expressions evaluated in the page
 
-/** Seek to each time and return what the in-frame test needs. One round trip for the whole timeline. */
+/**
+ * Pose the figure at each time and return what the in-frame test needs. One round trip for the whole timeline.
+ * The moments are posed, not drawn: positions are all that is read, and a browser that draws in software (a
+ * server, a container) would otherwise spend seconds on pictures nobody looks at and fall behind.
+ */
 const SAMPLE = (times) => `(() => { const f = window.__figure; const out = [];
-  for (const t of ${JSON.stringify(times)}) { f.seek(t); const i = f.inspect();
+  for (const t of ${JSON.stringify(times)}) { f.pose(t); const i = f.inspect();
     out.push({ t: i.t, error: i.error, size: i.size, parts: i.parts.map((p) => ({ name: p.name, visible: p.visible, alpha: p.alpha, box: p.box })) }); }
   return out; })()`;
 

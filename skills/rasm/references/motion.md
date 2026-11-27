@@ -1,7 +1,7 @@
 # Motion
 
 How a figure moves: the clock, `update(f)`, states and springs, intros, the scripted demo, looping, reduced motion.
-Every code block on this page is run by `test/motion/browser.test.mjs`.
+Every code block on this page is run by the project's test suite, so what it shows is what the engine does.
 
 ## The clock
 

@@ -51,9 +51,10 @@ Work in this order. Do not skip the looking.
    where, and how to fix it. `references/verify.md` explains every check.
 5. **Look.** Open the contact sheet it wrote (`<dir>/.rasm/verify/sheet.png`) with the Read tool. A passing report
    is necessary, not sufficient: only eyes can tell whether it looks like the object. Use the list in "What to look
-   for" below. For a closer look: `rasm shot <dir> -o x.png --size 1400x1050 --dpr 2`.
+   for" below. For a closer look at one part: `rasm shot <dir> -o x.png --part lid` (any named part, enlarged);
+   from another side: `--azimuth -80 --elevation 12`.
    **If you can start a helper that has not seen the request** (a subagent), run the blind test: make
-   `rasm shot <dir> -o blind.png --size 480x360 --style ink --theme light --stage 0`, give the helper only that
+   `rasm shot <dir> -o blind.png --size 480x360 --dpr 1 --style ink --theme light --stage 0`, give the helper only that
    picture and ask "What object is this? Answer in five words or fewer." If it does not name your object, the
    silhouette is not specific enough: fix that before anything else.
 6. **Fix and repeat** from step 4. If the same failure survives three rounds, stop and show the user the report
@@ -98,9 +99,10 @@ export default {
 };
 ```
 
-The four things a hero gives you in `update`, with no handlers to write:
+The five things a hero gives you in `update`, with no handlers to write:
 `f.hover(id)` 0..1 while the pointer is over it, `f.press(id)` 0..1 while it is held down, `f.on(id)` a 0/1 toggle
-that eases, `f.clicks(id)` the click count. For anything else, declare `states` and set them in `on.click`,
+that eases, `f.clicks(id)` the click count, `f.since(id)` the seconds since the last click (the clock for "click
+and it plays once": a launch, a dig, a spin). For anything else, declare `states` and set them in `on.click`,
 `on.hover`, `on.leave`, `on.down`, `on.up` (see `references/motion.md`).
 
 A drawing that should answer nothing (a plain isometric icon) says `hero: false` in the definition and gives colour
@@ -122,7 +124,8 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
 - **Paths** for tubes, sweeps and strokes: `k.arc`, `k.helix`, `k.bezier`, `k.polyline(points, { round })`, `k.hang`.
 - **Flat marks**: `k.face(shape, { plane })` a filled patch on a surface (a screen, a label area), `k.outline(shape,
   { plane })`, `k.stroke(points)`. Planes: `'xy'` on top, `'xz'` facing front, `'yz'` facing right. Put marks a
-  hair in front of the surface (0.002) so they are never buried.
+  hair in front of a flat surface (0.002) so they are never buried. On a curved surface a flat mark is cut by the
+  wall and shows past its edge: put the line into the shape instead (shapes.md, Pitfalls).
 - **Place**: `.at(x, y, z)`, `.on(other, dx, dy)` (stand on top, centred), `.sit(z)`, `.rot(rx, ry, rz)` degrees,
   `.pivot(x, y, z)` for hinges. Rotate first, then place. Turn a part about one axis only; for a compound turn put
   it in a group and turn the group (`references/api.md`, "Rotation order"). **Group**: `k.group(a, b)`,
@@ -130,11 +133,13 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
   `k.ringOf(n, (i) => part)` (each part is turned round the vertical axis). A child stood with `.on()` keeps its
   place when it is added; a child placed with `.at()` is read in its parent's space.
 - **Parts may overlap.** Where two parts meet or pass through each other the engine draws the seam, so a spout can
-  simply be pushed into the kettle.
+  simply be pushed into the kettle. Overlap clearly (a few percent of the part's size) or leave a clear gap:
+  surfaces that almost touch speckle. In a vessel with an open mouth, stop the spout at the wall or it shows inside.
 - **Identity and look**: `.name('lid')`, `.hero()`, `.accent()`, `.tone('detail')`, `.dash()`, `.ghost()`,
   `.fillWith('plate' | 'none' | 'ink' | 'accent')`. Leave colour to the style: a figure made well works in all nine
   (`references/styles.md`).
-- **Motion in `update`**: `.offset(dx, dy, dz)`, `.turn(rx, ry, rz)`, `.grow(s)`, `.alpha(a)`, `.draw(p)`;
+- **Motion in `update`**: `.offset(dx, dy, dz)`, `.turn(rx, ry, rz)`, `.grow(s)`, `.alpha(a)` (a fading part lets
+  what is behind it show through in step), `.draw(p)`;
   helpers `f.ramp(t, t0, t1)`, `f.pulse(...)`, `f.clamp`, `f.lerp`. Only these five pose a part in `update`: the
   build-time calls (`.at()`, `.rot()`, `.scale()`, `.hide()` ...) throw there and name the one to use. On a group
   they reach every part in it. A part that should appear later gets `.hide()` in `build` and is shown with

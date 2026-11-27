@@ -1,7 +1,7 @@
 # Interaction
 
 What the pointer, a finger and the keyboard do to a figure, how a figure answers, and what the page hears.
-Every code block on this page is run by `test/motion/browser.test.mjs`.
+Every code block on this page is run by the project's test suite, so what it shows is what the engine does.
 
 ## What each input does
 
@@ -47,6 +47,11 @@ either is one hover and `f.hover('lid')` moves both. `part.accent()` gives the l
   colour too when it has the same id (`knob.hero('lid')`) or when the hero is the group that holds both.
 - **A clone of a hero is a hero with the same id**: `knob.clone().move(1, 0, 0)` gives a second knob of the same
   family. For repeats that each answer on their own, give each its own numbered id instead.
+
+**What the pointer hits**: the faces of solid parts that are drawn, at more than half opacity. Lines, ghosts,
+hidden parts and parts faded below one half are passed through; a hero painted in the plate colour
+(`.fillWith('plate')`) is still hit, and still hides what is behind it. A hero can answer without the accent
+look: `.hero('frame').accent(false)`.
 
 A part in front of the hero blocks the pointer, exactly as it hides the hero's lines. `fig.locate('lid')` returns a
 point in CSS px where the hero is really under the pointer (the middle of it when that is visible), or `null` when it

@@ -731,8 +731,20 @@ export class Figure {
     return this.t;
   }
 
-  /** Build the pose for time t and draw it. */
-  frame(t) {
+  /**
+   * Pose the figure for time t without drawing it. For measuring where things are at many moments (inspect(),
+   * locate()): drawing every one of them is wasted work, and where a browser draws in software it takes seconds.
+   * What is on the canvas stays as it was until the next seek() or frame().
+   */
+  pose(t) {
+    this.pause();
+    this.t = Math.max(0, +t || 0);
+    this.frame(this.t, false);
+    return this.t;
+  }
+
+  /** Build the pose for time t and draw it (`draw` false: build the pose only). */
+  frame(t, draw = true) {
     const def = this.def;
     this.states.now = t;
     if (this.resize()) { /* size changed */ }
@@ -850,7 +862,7 @@ export class Figure {
     this.updatePatterns(t);
     this.updateFades();
     this.updateCursor(t);
-    this.render();
+    if (draw) this.render();
   }
 
   /**

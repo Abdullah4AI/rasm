@@ -2,7 +2,7 @@
 
 `rasm` below stands for `node "<this skill folder>/scripts/rasm.mjs"` (SKILL.md shows how to make it a command in
 bash and zsh). `<dir>` is the folder that holds `figure.js`.
-Every command here was run on `examples/retro-terminal`; the output lines are copied from those runs
+Every command here was run on the project's retro-terminal example; the output lines are copied from those runs
 (macOS, Chrome, ffmpeg 9.0). `rasm help <command>` prints every option.
 
 Export a figure only after `rasm verify <dir>` passes. A still of a broken figure is a broken still.
@@ -25,7 +25,9 @@ rasm shot <dir> -o out/terminal.png
 | `--size WxH` | The layout size in CSS pixels | `1200x900` |
 | `--dpr n` | Device pixels per CSS pixel, 1 to 4. The image is size x dpr pixels | `2` |
 | `--t seconds` | The moment to show | the rest pose (1.5 s after the intro lands) |
-| `--style`, `--theme`, `--accent` | Override the figure's look. Write the colour without `#`: `--accent 2f6bff` | the figure's own |
+| `--part name` | A close look: only the named part and a little around it, enlarged (dpr 4 unless you give one) | the whole frame |
+| `--azimuth deg`, `--elevation deg`, `--zoom n` | Another point of view for this picture only (-90 is the front, 0 the right side; 0 is eye level, 90 straight down). The figure's own camera is not changed | the figure's camera |
+| `--style`, `--theme`, `--accent` | Override the figure's look. Write the colour without `#`: `--accent 2f6bff` | the figure's own; a figure with `theme: 'auto'` is drawn light here (there is no visitor whose setting to follow): ask for `--theme dark` to see the other |
 | `--demo` | Run the scripted pointer, so `--t 3.2` can show a click in progress | off |
 | `--stage 0` | Hide the floor grid and the footprint | shown |
 | `--transparent` | No background plate; the PNG gets an alpha channel | off |

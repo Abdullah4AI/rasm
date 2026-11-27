@@ -92,15 +92,17 @@ The verifier measures; it has no taste and no idea what the object is supposed t
 - a part that floats, or is misplaced but still inside the frame;
 - a hero that does the wrong thing convincingly (the right response to the wrong idea).
 
-Two of these are kept as seeded defects in the verifier's own exam (`test/verifier`), where it scores 48 of 50 and
-the two misses are exactly these. That is why the sheet exists and why looking at it is a step, not a courtesy.
+Two of these are kept as seeded defects in the verifier's own exam (50 figures with one planted defect each, in
+the project's repository), where it scores 48 of 50 and the two misses are exactly these. That is why the sheet exists and why looking at it is a step, not a courtesy.
 
 When you can start a helper with no knowledge of the request, the strongest cheap test of likeness is a **blind
 naming test**: make a small plain still and ask only "what object is this?".
 
 ```sh
-rasm shot <dir> -o blind.png --size 480x360 --style ink --theme light --stage 0
+rasm shot <dir> -o blind.png --size 480x360 --dpr 1 --style ink --theme light --stage 0
 ```
+
+(`--dpr 1` keeps the picture at 480 x 360; a still is written at twice its size by default.)
 
 If the answer is not your object (or a close synonym), the silhouette is not specific enough yet: add or enlarge
 the parts that only this object has, and try again with a fresh helper.
@@ -110,5 +112,5 @@ the parts that only this object has, and try again with a fresh helper.
 Not usefully. The verifier always loads this skill's own engine, never the copy beside the figure; lint refuses
 access to the page and the engine's insides; the harness notices replaced engine methods; all pixel maths runs in
 Node, outside the page; and the browser cannot reach the network. A figure that goes out of its way can still
-mislead it in small ways (the list is in `test/verifier/README.md` in the repository), and none of them make a bad
+mislead it in small ways (the project's repository lists them beside the exam), and none of them make a bad
 drawing good. The only real way to pass is to be right.

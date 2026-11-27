@@ -64,13 +64,17 @@ Writes sheet.png (look at it) and report.json, and a stamp next to the figure: r
 Exit code 0 when every figure passes, 1 when a check fails, 2 when the tool itself could not run.`,
   },
   shot: {
-    usage: 'rasm shot <dir> -o out.png [--t 3] [--size 1200x900] [--dpr 2] [--style bits] [--theme dark] [--transparent]',
+    usage: 'rasm shot <dir> -o out.png [--t 3] [--size 1200x900] [--dpr 2] [--part lid] [--style bits] [--theme dark] [--transparent]',
     about: 'one still frame as a PNG',
-    opts: { out: 'value', t: 'value', size: 'value', dpr: 'value', transparent: 'flag', ...LOOK },
+    opts: { out: 'value', t: 'value', size: 'value', dpr: 'value', transparent: 'flag', part: 'value', azimuth: 'value', elevation: 'value', zoom: 'value', ...LOOK },
     help: `  -o <file.png>       where to write the image (required)
   --t <seconds>       the moment to show (default: the rest pose, 1.5 s after the intro lands)
   --size <WxH>        the layout size in CSS pixels (default 1200x900)
-  --dpr <n>           device pixels per CSS pixel, 1 to 4 (default 2). The image is size x dpr pixels.
+  --dpr <n>           device pixels per CSS pixel, 1 to 4 (default 2; 4 with --part). The image is size x dpr pixels.
+  --part <name>       a close look: only the named part and a little around it, enlarged
+  --azimuth <deg>     look from another side without editing the figure (-90 front, 0 right side, default -45)
+  --elevation <deg>   ... and from another height (0 eye level, 90 straight down, default 35.26)
+  --zoom <n>          ... and closer (above 1) or further (below 1)
   --transparent       no background plate: the PNG has an alpha channel
 ${LOOK_HELP}
 
@@ -334,19 +338,42 @@ async function seekRest(s) { const info = await s.inspect(); await s.seek(info.i
 async function cmdShot({ pos, opt }) {
   const out = pngOut(opt, 'shot');
   const [w, h] = opt.size === undefined ? [1200, 900] : size(opt.size, 'size', '1200x900');
-  const dpr = opt.dpr === undefined ? 2 : number(opt.dpr, 'dpr', { min: 1, max: 4, eg: 2 });
+  const dpr = opt.dpr === undefined ? (opt.part ? 4 : 2) : number(opt.dpr, 'dpr', { min: 1, max: 4, eg: 2 });
   const t = opt.t === undefined ? undefined : number(opt.t, 't', { min: 0, eg: 3 });
+  const view = {
+    az: opt.azimuth === undefined ? null : number(opt.azimuth, 'azimuth', { min: -360, max: 360, eg: -62 }),
+    el: opt.elevation === undefined ? null : number(opt.elevation, 'elevation', { min: 0, max: 90, eg: 20 }),
+    zoom: opt.zoom === undefined ? null : number(opt.zoom, 'zoom', { min: 0.05, max: 20, eg: 1.5 }),
+  };
   const params = { ...lookParams(opt), transparent: opt.transparent ? 1 : undefined, dpr, t: t ?? 0 };
   const s = await openSession(pos[0] || '.', { width: w, height: h, dpr });
   try {
     const r = await loadOrFail(s, params);
+    // another point of view, for this picture only: the figure's own camera is not changed
+    if (view.az !== null || view.el !== null || view.zoom !== null) {
+      await s.fig(`(() => { if (${view.az} !== null) f.baseAz = ${view.az}; if (${view.el} !== null) f.baseEl = ${view.el}; if (${view.zoom} !== null) f.baseZoom = ${view.zoom}; f.fitTarget = null; f.seek(f.t); return true; })()`);
+    }
     if (t === undefined) await seekRest(s);
+    else {
+      const { duration } = await s.inspect();
+      if (duration > 0 && t > duration + 1e-6) say(`Note: --t ${t} is past the end of this figure's loop (${duration} s). A looping demo would have started again by then.`);
+    }
     const failed = await drawn(s);
-    const png = await s.shot({ transparent: !!opt.transparent });
+    let clip;
+    if (opt.part !== undefined) {
+      const found = await s.fig(`(() => { const p = f.named.get(${JSON.stringify(String(opt.part))}); return p ? { box: f.screenBox(p) } : { names: [...f.named.keys()] }; })()`);
+      if (found.names) throw new ToolError(`This figure has no part named "${opt.part}". ${found.names.length ? `Its named parts: ${found.names.join(', ')}.` : 'It has no named parts: give one a name with .name(\'lid\').'}`);
+      if (!found.box) throw new ToolError(`The part "${opt.part}" is not on screen at this moment (it is hidden, or outside the frame). Try another --t.`);
+      // the part and some air around it, kept inside the frame
+      const [x0, y0, x1, y1] = found.box, air = Math.max(16, 0.2 * Math.max(x1 - x0, y1 - y0));
+      const cx0 = Math.max(0, Math.floor(x0 - air)), cy0 = Math.max(0, Math.floor(y0 - air));
+      clip = { x: cx0, y: cy0, width: Math.max(8, Math.min(w, Math.ceil(x1 + air)) - cx0), height: Math.max(8, Math.min(h, Math.ceil(y1 + air)) - cy0) };
+    }
+    const png = await s.shot({ transparent: !!opt.transparent, clip });
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, png);
     const [pw, ph] = pngSize(png);
-    say(`Wrote ${shown(out)} (${pw} x ${ph} px${opt.transparent ? ', transparent background' : ''})`);
+    say(`Wrote ${shown(out)} (${pw} x ${ph} px${opt.transparent ? ', transparent background' : ''}${clip ? `, the part "${opt.part}" at ${dpr}x` : ''})`);
     // One still is written even then: it shows where the error left the parts. But it is not a picture of the figure.
     if (failed) throw new FigureError(`${failed}\n${shown(out)} was written, but it is not a true picture of the figure: after an error the parts stay where they were.\n${AFTER_ERROR(s)}`);
     if (r.errors.length) say('Console errors:\n  ' + r.errors.join('\n  '));

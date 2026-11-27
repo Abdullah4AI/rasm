@@ -127,3 +127,23 @@ test('the dashed footprint is never cut by the frame', { skip }, async () => {
     }, size);
   }
 });
+
+test('pose(t) places the parts for a moment without drawing it', { skip }, async () => {
+  // The verifier measures where every part is at dozens of moments. Drawing each of them is wasted work, and on a
+  // machine that draws in software it took so long that later questions timed out and a sound figure failed.
+  const src = `export default { id: 'pose', style: 'ink', theme: 'light', hero: false, intro: 'none', duration: 4, stage: false,
+  build(k) { k.box(1, 1, 1).name('lift'); k.box(3, 3, 0.2).at(0, 0, -0.2); },
+  update(f) { f.parts.lift.offset(0, 0, f.t); },
+};\n`;
+  await withFigure(src, async (s) => {
+    await load(s, { t: 0, stage: 0 });
+    const before = await shot(s);
+    const r = await s.fig(`(() => { const drawn = f.frames, y0 = f.screenBox(f.named.get('lift'))[1]; f.pose(2); return { drew: f.frames - drawn, t: f.inspect().t, moved: y0 - f.screenBox(f.named.get('lift'))[1] }; })()`);
+    assert.equal(r.drew, 0, 'pose() must not draw');
+    assert.equal(r.t, 2, 'the clock is at the posed moment');
+    assert.ok(r.moved > 40, `the part is where it belongs at that moment (it rose ${r.moved.toFixed(0)} px on screen)`);
+    assert.equal(diffCount(before, await shot(s), 8), 0, 'the canvas still shows the last drawn frame');
+    await s.seek(2);
+    assert.ok(diffCount(before, await shot(s), 24) > 500, 'seek() draws the posed moment');
+  });
+});

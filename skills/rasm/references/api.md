@@ -27,6 +27,9 @@ wrong in plain words; `rasm verify` runs it for real.
 | `aspect` | string | `'4 / 3'` | the frame's shape when the host element has no height of its own |
 | `seed` | number | 1 | changes the random-looking detail of styles (digits, grain, pencil wobble) |
 
+The module may hold constants and helper functions above the default export (they run once, when it loads);
+what it may not do is import, read the clock or the page, or keep a value that changes between frames.
+
 Unknown fields are rejected, so a typo cannot hide. That holds inside the fields too: an unknown setting of
 `camera`, `fit`, `stage`, `intro`, `states` or `on` (`camera: { azimut: 20 }`, `on: { press() {} }`), a value of
 the wrong shape (`camera: 'front'`, `fit: { include: [0, 0, 5] }`, `stage: 'none'`) and a name that does not exist
@@ -166,7 +169,7 @@ is, in the same parent; move it from there. A copy of a hero is a hero with the 
 |---|---|
 | `.name('lid')` | unique name; appears in reports and as `f.parts.lid` |
 | `.hero(id = name)` | the part takes the accent look and answers the pointer. Parts sharing an id act as one hero. On a group, every part in it becomes the hero (added before or after the call). The pointer hits faces, so the hero must be a solid that has them: on a stroke or a ghost `.hero()` throws; to make lines or glass part of a hero, group them with a solid and make the group the hero |
-| `.accent()` | accent look without interaction (a status light, a caret) |
+| `.accent()` | accent look without interaction (a status light, a caret). `.accent(false)` takes the look away again: `.hero('frame').accent(false)` answers the pointer and stays plain (keep the accent on at least one part) |
 | `.tone(t)` | force every line to one tone: `contour` `crease` `detail` `guide` `accent` `ink` |
 | `.dash(d = 6, gap)` | dashed lines, lengths in CSS px (the gap defaults to 0.8 of the dash); `.dash(0)` makes them solid again |
 | `.weight(s)` | line width multiplier, a number above 0 |
@@ -186,7 +189,7 @@ which is how figures end up invisible on a dark page.
 | `.offset(dx, dy, dz)` | move |
 | `.turn(rx, ry, rz)` | rotate about the pivot, degrees; the angles add to the rest rotation (same order as `.rot()`) |
 | `.grow(s)` or `.grow(sx, sy, sz)` | scale about the pivot |
-| `.alpha(a)` | 0..1 opacity; at 0 the part is gone and hides nothing. It is also what shows a part hidden with `.hide()` |
+| `.alpha(a)` | 0..1 opacity. A part that is fading hides what is behind it in step: at 0.5 the lines behind show at half strength, at 0 the part is gone and hides nothing. It is also what shows a part hidden with `.hide()` |
 | `.draw(p)` | 0..1 draw-on: strokes draw along their length, solids wipe across |
 
 `alpha()` and `draw()` on a group, or on a part that has children, reach everything in it: each child is drawn to
@@ -214,8 +217,26 @@ The camera frames the rest pose with 14% padding. Two things can put a part outs
 
 `rasm verify` samples the whole timeline, the demo and a turned camera, and names the part and the edge.
 
-`camera.zoom` scales the framing (above 1 is closer). `camera.azimuth` turns the view around the vertical axis
-(default -45: front-right), `camera.elevation` raises it (default 35.26).
+`camera.zoom` scales the framing (above 1 is closer). `camera.azimuth` says where the viewer stands, as an angle
+around the vertical axis: **-90 looks at the front** (the -y side), **0 at the right side** (+x), 90 at the back,
+180 at the left; the default -45 is the front-right corner. `camera.elevation` says how high: 0 at eye level, 90
+straight down (default 35.26, the isometric angle). The named views are pairs of these, and an angle given beside
+a view wins: `{ view: 'low', azimuth: -62 }`.
+
+| view | azimuth | elevation | |
+|---|---|---|---|
+| `iso` | -45 | 35.26 | the default |
+| `dimetric` | -45 | 30 | a little flatter |
+| `low` | -45 | 20 | near the ground: tall things, vehicles |
+| `high` | -45 | 50 | from above: flat things, layouts |
+| `front` | -90 | 0 | a true front elevation |
+| `side` | 0 | 0 | a true side elevation |
+| `top` | -90 | 90 | a true plan |
+
+The dashed footprint on the floor is part of the frame too: it is never cut. `stage.footprint: 0.4` sets its
+margin around the object in scene units (default: a tenth of the object's longer ground side); `stage.grid: 0.5`
+sets the grid step. `stage: false` removes the grid and the footprint; the seam lines where parts meet belong to
+the drawing and stay until `stage: { seams: false }` (with `grid: false, footprint: false` for no floor either).
 
 ## Errors
 
