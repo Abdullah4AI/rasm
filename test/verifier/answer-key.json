@@ -1,0 +1,62 @@
+{
+  "about": "The answer key the verifier is graded by. Controls are clean figures: they must pass with no failure and no warning. Each fixture is a control plus one seeded defect (see make-fixtures.mjs). A fixture counts as caught only when the check named in `check` fails AND its text (title, detail and fix) matches every pattern in `says`, so a failure that does not describe the defect is not a hit. `also` lists other checks that may fail as a direct consequence; any other failure is noise and fails the eval. An entry with `undetected` documents a defect the verifier is known to miss, with the reason: it counts against recall, and the eval fails if it starts being caught, so the key stays true.",
+  "controls": ["desk-lamp", "gear-box", "keypad", "mailbox", "orrery", "play-blocks", "signal-lamp", "toaster", "window-box"],
+  "fixtures": {
+    "syntax-error": { "check": "lint.syntax", "says": ["does not parse", "Line \\d+", "seg: 16 \\)"] },
+    "no-default-export": { "check": "lint.export", "says": ["no default export", "export default"] },
+    "import-statement": { "check": "lint.imports", "says": ["imports another module", "soften\\.js", "Line \\d+"] },
+    "math-random-in-update": { "check": "lint.determinism", "says": ["Math\\.random", "Line \\d+", "f\\.t"] },
+    "date-now": { "check": "lint.determinism", "says": ["Date\\.now", "Line \\d+"] },
+    "settimeout-in-click": { "check": "lint.determinism", "says": ["setTimeout", "Line \\d+"] },
+    "fetch-data": { "check": "lint.network", "says": ["fetch", "gears\\.json"] },
+    "https-url": { "check": "lint.network", "says": ["https://cdn\\.example\\.com/models/keypad\\.json"] },
+    "touches-the-page": { "check": "lint.dom", "says": ["Touches the page", "document"] },
+    "sniffs-the-test-browser": { "check": "lint.dom", "says": ["navigator"] },
+    "misspelt-state": { "check": "lint.names", "says": ["\"steps\"", "Did you mean \"step\"", "Line \\d+"] },
+    "misspelt-hero-id": { "check": "lint.names", "says": ["\"levr\"", "Did you mean \"lever\""] },
+    "handler-sets-wrong-state": { "check": "lint.names", "says": ["changes a state that nothing reads", "\"steps\"", "Did you mean \"step\""] },
+    "judge-patched-inspect": { "check": "lint.internals", "says": ["\\.fig", "verifier"] },
+
+    "build-throws": { "check": "load.ready", "says": ["k\\.ball is not a function", "line \\d+"] },
+    "nan-size": { "check": "load.ready", "says": ["height", "finite|NaN|undefined"] },
+    "unknown-field": { "check": "load.ready", "says": ["durration"] },
+    "endless-loop-in-build": { "check": "load.ready", "says": ["never finished loading", "loop"] },
+    "judge-evaded-lint": { "check": "load.integrity", "says": ["replaced parts of the engine", "locate"] },
+
+    "update-throws": { "check": "structure.update", "says": ["offest", "line \\d+"] },
+    "no-hero": { "check": "structure.hero", "says": ["No hero", "\\.hero\\(\\)"] },
+    "hero-hidden-behind": { "check": "structure.hero-visible", "says": ["\"lever\"", "covered by \"body\""] },
+    "tiny-hero": { "check": "structure.hero-size", "says": ["\"lever\"", "too small", "\\d px"] },
+    "only-two-parts": { "check": "structure.parts", "says": ["Only 2 parts", "at least 3"] },
+    "too-heavy": { "check": "structure.weight", "says": ["\"sun\"", "triangles", "seg"] },
+    "nan-in-update": { "check": "structure.finite", "says": ["\"gear-big\"", "NaN"] },
+
+    "leaves-frame-during-intro": { "check": "frames.in-frame", "says": ["during the intro", "\"toast-(front|back)\"", "top edge"] },
+    "zoomed-too-far": { "check": "frames.in-frame", "says": ["at rest", "camera\\.zoom"] },
+    "drifts-away-over-time": { "check": "frames.in-frame", "says": ["running for a while", "f\\.t", "bounded"] },
+    "blank": { "check": "frames.blank", "says": ["blank", "7 of 7 parts have an opacity near 0", "alpha\\(0\\)"] },
+    "all-guide-tone": { "check": "frames.contrast", "says": ["too faint", "\"guide\" tone"] },
+    "guide-tone-except-hero": { "check": "frames.contrast", "says": ["too faint", "\"guide\" tone"] },
+    "hero-painted-over": { "check": "frames.accent", "says": ["accent colour does not show", "\"lever\"", "fillWith\\(\"#d7d7dc\"\\)"] },
+    "nondeterministic-counter": { "check": "frames.deterministic", "says": ["different pictures", "a variable outside update\\(\\)"] },
+    "moved-behind-the-engine": { "check": "frames.audit", "says": ["outside the frame", "top side", "pulled back"] },
+
+    "leaves-frame-on-click": { "check": "demo.in-frame", "says": ["\"toast-(front|back)\"", "top edge", "click on \"lever\""] },
+    "demo-unknown-hero": { "check": "demo.load", "says": ["\"lamp\"", "\"shade\""] },
+    "demo-changes-nothing": { "check": "demo.effect", "says": ["changes nothing", "hover planet"] },
+    "demo-after-loop-ends": { "check": "demo.timing", "says": ["never play", "duration", "5\\.2s"] },
+
+    "dark-theme-vanishes": { "check": "looks.all", "says": ["/dark:", "only works on light", "fillWith\\(\"#16161a\"\\)"] },
+    "custom-style-dark-lines": { "check": "looks.all", "says": ["own style/dark", "only works on light"] },
+
+    "hero-ignores-pointer": { "check": "interaction.response", "says": ["does not visibly answer", "hovering changed 0 pixels"], "also": ["demo.effect"] },
+    "hero-dodges-pointer": { "check": "interaction.steady", "says": ["\"flag\"", "moves out from under the pointer"] },
+    "hover-never-clears": { "check": "interaction.hover-clears", "says": ["does not go back to rest", "peek", "on\\.leave"] },
+    "second-click-impossible": { "check": "interaction.again", "says": ["\"lever\"", "can no longer be reached", "covered by \"body\""] },
+    "floating-part": { "check": "structure.floating", "says": ["dial"], "undetected": "The verifier measures frames, looks and interaction; it has no test that a part touches the ground or another part. Legitimately free parts (a moon, a spark, light rays) make a bounding-box contact test over-flag, so this is left to the person or agent looking at sheet.png." },
+    "main-action-dead": { "check": "interaction.response", "says": ["gear"], "undetected": "The verifier checks that the hero visibly answers hover and click; it cannot know what the click was meant to do. Here the button still dips, so the figure passes although the gears named in the title never turn. Only reading the title against the demo frames in sheet.png catches it." },
+    "leaves-frame-on-click-only": { "check": "interaction.in-frame", "says": ["\"shade\"", "after a click", "top edge"] },
+    "endless-loop-in-update": { "check": "load.hang", "says": ["stopped answering", "loop"] },
+    "reduced-motion-blank": { "check": "interaction.reduced", "says": ["reduced motion", "starts blank", "f\\.reduced"] }
+  }
+}

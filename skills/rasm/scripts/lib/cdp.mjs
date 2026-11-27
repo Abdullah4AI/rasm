@@ -1,148 +1,301 @@
 // Zero-dependency Chrome DevTools Protocol driver.
 // Needs Node 22+ (global WebSocket) and any Chromium-family browser already installed.
 // It is the skill's "eyes and hands": load a page, read its console, take screenshots, move a real mouse.
+//
+// Promises this module keeps:
+//   - the browser process never outlives the tool: it is killed on close(), on a failed launch, when Node exits for any
+//     reason (including an uncaught error) and on SIGINT / SIGTERM / SIGHUP;
+//   - the temporary profile folder is removed in all of those cases;
+//   - nothing waits forever: every command has a deadline, and a browser that dies fails the pending commands at once;
+//   - the page cannot reach the network: every host except this machine is sent to a dead proxy.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir, platform, homedir } from 'node:os';
 import { join } from 'node:path';
 
-const CANDIDATES = {
-  darwin: [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-    '/Applications/Arc.app/Contents/MacOS/Arc',
-    '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
-  ],
-  linux: [
-    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-    '/snap/bin/chromium', '/usr/bin/microsoft-edge', '/usr/bin/brave-browser', '/opt/pw-browsers/chromium',
-  ],
-  win32: [
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ],
+const MAC = [
+  'Google Chrome.app/Contents/MacOS/Google Chrome', 'Chromium.app/Contents/MacOS/Chromium',
+  'Microsoft Edge.app/Contents/MacOS/Microsoft Edge', 'Brave Browser.app/Contents/MacOS/Brave Browser',
+  'Arc.app/Contents/MacOS/Arc', 'Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta',
+  'Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
+];
+const LINUX = [
+  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+  '/snap/bin/chromium', '/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable', '/usr/bin/brave-browser',
+  '/usr/lib/chromium/chromium', '/usr/lib64/chromium-browser/chromium-browser', '/opt/google/chrome/chrome',
+  '/var/lib/flatpak/exports/bin/org.chromium.Chromium', '/var/lib/flatpak/exports/bin/com.google.Chrome',
+];
+const WINDOWS = [
+  'Google\\Chrome\\Application\\chrome.exe', 'Microsoft\\Edge\\Application\\msedge.exe',
+  'BraveSoftware\\Brave-Browser\\Application\\brave.exe', 'Chromium\\Application\\chrome.exe',
+];
+// names looked up on PATH when none of the usual places has a browser
+const PATH_NAMES = {
+  win32: ['chrome.exe', 'msedge.exe', 'brave.exe', 'chromium.exe'],
+  other: ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser', 'chrome'],
 };
 
-function playwrightBrowsers() {
+function playwrightBrowsers(env, home) {
   const out = [];
-  const roots = [process.env.PLAYWRIGHT_BROWSERS_PATH, '/opt/pw-browsers',
-    join(homedir(), '.cache', 'ms-playwright'), join(homedir(), 'Library', 'Caches', 'ms-playwright')].filter(Boolean);
+  const roots = [env.PLAYWRIGHT_BROWSERS_PATH, '/opt/pw-browsers', join(home, '.cache', 'ms-playwright'),
+    join(home, 'Library', 'Caches', 'ms-playwright'), env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'ms-playwright')].filter(Boolean);
   for (const root of roots) {
-    if (!existsSync(root)) continue;
     let names = [];
-    try { names = readdirSync(root).filter((n) => n.startsWith('chromium')).sort().reverse(); } catch { /* unreadable */ }
+    try { names = readdirSync(root).filter((n) => n.startsWith('chromium')).sort().reverse(); } catch { /* not there */ }
     for (const n of names) {
       out.push(join(root, n, 'chrome-linux', 'chrome'), join(root, n, 'chrome-linux64', 'chrome'),
         join(root, n, 'chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
         join(root, n, 'chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
-        join(root, n, 'chrome-win', 'chrome.exe'));
+        join(root, n, 'chrome-win', 'chrome.exe'), join(root, n, 'chrome-win64', 'chrome.exe'));
     }
   }
   return out;
 }
 
-/** Path of a Chromium-family browser, or null. `RASM_CHROME` (or `CHROME_PATH`) wins when set. */
-export function findChrome() {
-  const env = process.env.RASM_CHROME || process.env.CHROME_PATH;
-  if (env) return existsSync(env) ? env : null;
-  const list = [...(CANDIDATES[platform()] || []), ...playwrightBrowsers()];
-  return list.find((p) => existsSync(p)) || null;
+/** Every place a browser could be, most likely first. Pure: pass `env`, `os` and `home` to test other systems. */
+export function chromeCandidates({ env = process.env, os = platform(), home = homedir() } = {}) {
+  const list = [];
+  if (os === 'darwin') for (const root of ['/Applications', join(home, 'Applications')]) for (const p of MAC) list.push(join(root, p));
+  else if (os === 'win32') {
+    const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA, 'C:\\Program Files', 'C:\\Program Files (x86)'].filter(Boolean);
+    for (const root of [...new Set(roots)]) for (const p of WINDOWS) list.push(`${root.replace(/[\\/]+$/, '')}\\${p}`);
+  } else list.push(...LINUX);
+  list.push(...playwrightBrowsers(env, home));
+  const sep = os === 'win32' ? ';' : ':';
+  const glue = os === 'win32' ? '\\' : '/';
+  for (const dir of String(env.PATH || env.Path || '').split(sep).filter(Boolean)) {
+    for (const name of PATH_NAMES[os === 'win32' ? 'win32' : 'other']) list.push(`${dir.replace(/[\\/]+$/, '')}${glue}${name}`);
+  }
+  return [...new Set(list)];
 }
 
-export class CdpError extends Error {}
+const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
+
+/** Path of a Chromium-family browser, or null. `RASM_CHROME` (or `CHROME_PATH`) wins when it points at a file. */
+export function findChrome({ env = process.env, os, home, exists = isFile } = {}) {
+  const forced = env.RASM_CHROME || env.CHROME_PATH;
+  if (forced) return exists(forced) ? forced : null;
+  return chromeCandidates({ env, os, home }).find((p) => exists(p)) || null;
+}
+
+export class CdpError extends Error { constructor(message) { super(message); this.name = 'CdpError'; } }
+
+function noBrowserMessage(env = process.env) {
+  const forced = env.RASM_CHROME || env.CHROME_PATH;
+  if (forced) {
+    return `${env.RASM_CHROME ? 'RASM_CHROME' : 'CHROME_PATH'} is set to "${forced}", but there is no file there. `
+      + 'Point it at the browser executable (not the .app folder), or unset it to let rasm look for a browser.';
+  }
+  return 'No Chrome, Chromium, Edge or Brave was found. Install one, or set RASM_CHROME to the full path of its executable. '
+    + 'Run `rasm doctor` to see what is missing.';
+}
+
+// ---------------------------------------------------------------- every live browser, so none can be left behind
+
+const live = new Set();            // { proc, profile }
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+let hooked = false;
+
+function removeProfile(profile) {
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 80 }); } catch { /* best effort */ }
+}
+/** The same, with patience: helper processes of a killed browser can hold files in the profile for a moment longer. */
+async function removeProfileSoon(profile) {
+  for (let i = 0; i < 20; i++) {
+    try { rmSync(profile, { recursive: true, force: true }); } catch { /* still held */ }
+    if (!existsSync(profile)) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+function reapAll() {
+  for (const b of live) {
+    try { b.proc.kill('SIGKILL'); } catch { /* already gone */ }
+    removeProfile(b.profile);
+  }
+  live.clear();
+}
+function onExit() { reapAll(); }
+function onSignal(signal) {
+  // Kill the browsers, wait for them to be gone (so the profile folders can really be removed), then die of the
+  // same signal so the caller sees the usual exit status.
+  const waits = [...live].map((b) => new Promise((done) => {
+    if (b.proc.exitCode !== null || b.proc.signalCode !== null) return done();
+    b.proc.once('exit', done);
+    try { b.proc.kill('SIGKILL'); } catch { done(); }
+  }));
+  const finish = () => { reapAll(); unhook(); process.kill(process.pid, signal); };
+  Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 2000))]).then(finish, finish);
+}
+function hook() {
+  if (hooked) return;
+  hooked = true;
+  process.on('exit', onExit);
+  for (const s of SIGNALS) { try { process.on(s, onSignal); } catch { /* not on this platform */ } }
+}
+function unhook() {
+  if (!hooked) return;
+  hooked = false;
+  process.off('exit', onExit);
+  for (const s of SIGNALS) { try { process.off(s, onSignal); } catch { /* not on this platform */ } }
+}
+
+/** Number of browsers this process still has open (0 after every session is closed). */
+export const liveBrowsers = () => live.size;
+
+// ---------------------------------------------------------------- launch
 
 /**
- * Launch a headless browser. Returns { newPage, close, path }.
+ * Launch a headless browser. Returns { newPage, close, path, pid, profile, version }.
  * Every failure message says what to do next, because an agent reads it.
+ * @param {{ headless?: boolean, args?: string[], timeout?: number, network?: boolean }} opts
+ *   network: true lets the page reach other hosts (default false: only this machine answers)
  */
-export async function launch({ headless = true, args = [], timeout = 20000 } = {}) {
+export async function launch({ headless = true, args = [], timeout = 20000, network = false } = {}) {
   if (typeof WebSocket === 'undefined') {
-    throw new CdpError(`Node ${process.version} has no global WebSocket. Use Node 22 or newer.`);
+    throw new CdpError(`Node ${process.version} has no built-in WebSocket. Use Node 22 or newer.`);
   }
   const path = findChrome();
-  if (!path) {
-    throw new CdpError('No Chrome, Chromium, Edge or Brave found. Install one, or set RASM_CHROME to its executable path.');
-  }
+  if (!path) throw new CdpError(noBrowserMessage());
   const profile = mkdtempSync(join(tmpdir(), 'rasm-chrome-'));
+  const os = platform();
   const flags = [
     headless ? '--headless=new' : '',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
-    '--disable-component-update', '--disable-default-apps', '--disable-features=Translate,MediaRouter,OptimizationHints',
+    '--disable-component-update', '--disable-default-apps', '--disable-background-networking',
+    '--disable-features=Translate,MediaRouter,OptimizationHints', '--disable-blink-features=AutomationControlled',
     '--hide-scrollbars', '--mute-audio', '--force-color-profile=srgb', '--force-device-scale-factor=1',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--ignore-gpu-blocklist', '--enable-webgl', '--enable-unsafe-swiftshader',
     '--password-store=basic', '--use-mock-keychain',
-    platform() === 'linux' || process.env.RASM_NO_SANDBOX ? '--no-sandbox' : '',
+    // Only this machine answers: 127.0.0.1 and localhost bypass the proxy by default, everything else meets a closed port.
+    network ? '' : '--proxy-server=http://127.0.0.1:1',
+    // Containers and root shells cannot use the sandbox; a small /dev/shm crashes tabs.
+    os === 'linux' || process.env.RASM_NO_SANDBOX ? '--no-sandbox' : '',
+    os === 'linux' ? '--disable-dev-shm-usage' : '',
     ...args, 'about:blank',
   ].filter(Boolean);
-  const proc = spawn(path, flags, { stdio: ['ignore', 'ignore', 'pipe'] });
-  let stderr = '';
-  const wsUrl = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new CdpError(`The browser did not start within ${timeout} ms.\n${stderr.slice(-600)}`)), timeout);
-    proc.stderr.on('data', (d) => {
-      stderr += d;
-      const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
-      if (m) { clearTimeout(timer); resolve(m[1]); }
-    });
-    proc.on('exit', (code) => { clearTimeout(timer); reject(new CdpError(`The browser exited at once (code ${code}).\n${stderr.slice(-600)}`)); });
-    proc.on('error', (e) => { clearTimeout(timer); reject(new CdpError(`Could not start ${path}: ${e.message}`)); });
-  });
 
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', () => reject(new CdpError('Could not connect to the browser debugging port.')), { once: true });
-  });
-  let nextId = 1;
+  let proc;
+  try { proc = spawn(path, flags, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); }
+  catch (e) { removeProfile(profile); throw new CdpError(`Could not start ${path}: ${e.message}`); }
+  const entry = { proc, profile };
+  live.add(entry);
+  hook();
+
+  let stderr = '';
+  let gone = null;                 // why the browser is no longer usable
+  let ws = null;
   const pending = new Map();
   const sessions = new Map();
+  const failAll = (why) => {
+    if (!gone) gone = why;
+    for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(new CdpError(why)); }
+    pending.clear();
+  };
+  const forget = () => { live.delete(entry); if (!live.size) unhook(); };
+  const kill = () => new Promise((done) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return done();
+    const t = setTimeout(done, 3000);
+    proc.once('exit', () => { clearTimeout(t); done(); });
+    try { proc.kill('SIGKILL'); } catch { clearTimeout(t); done(); }
+  });
+  const abort = async (message) => {
+    failAll(message);
+    try { ws?.close(); } catch { /* ignore */ }
+    await kill();
+    await removeProfileSoon(profile);
+    forget();
+    return new CdpError(message);
+  };
+  const hint = () => (stderr.trim() ? `\nThe browser said: ${stderr.trim().split('\n').slice(-4).join(' | ').slice(-500)}` : '');
+
+  let wsUrl;
+  try {
+    wsUrl = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${path} did not open its debugging port within ${timeout} ms.`)), timeout);
+      proc.stderr.on('data', (d) => {
+        stderr = (stderr + d).slice(-8000);
+        const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
+        if (m) { clearTimeout(timer); resolve(m[1]); }
+      });
+      proc.once('exit', (code, signal) => { clearTimeout(timer); reject(new Error(`${path} exited at once (${signal || `code ${code}`}).`)); });
+      proc.once('error', (e) => { clearTimeout(timer); reject(new Error(`Could not start ${path}: ${e.message}`)); });
+    });
+  } catch (e) {
+    throw await abort(`${e.message}${hint()}\nRun \`rasm doctor\`, or set RASM_CHROME to another Chromium-family browser.`);
+  }
+
+  try {
+    ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', () => reject(new Error('Could not connect to the browser debugging port.')), { once: true });
+    });
+  } catch (e) {
+    throw await abort(`${e.message}${hint()}\nRun \`rasm doctor\`, or set RASM_CHROME to another Chromium-family browser.`);
+  }
+
+  proc.once('exit', (code, signal) => failAll(`The browser closed unexpectedly (${signal || `code ${code}`}). Run the command again; if it keeps happening run \`rasm doctor\`.`));
+  ws.addEventListener('close', () => failAll('The connection to the browser was lost. Run the command again.'));
   ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString());
+    let msg;
+    try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString()); } catch { return; }
     if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject, method } = pending.get(msg.id);
+      const { resolve, reject, method, timer } = pending.get(msg.id);
       pending.delete(msg.id);
+      clearTimeout(timer);
       if (msg.error) reject(new CdpError(`${method}: ${msg.error.message}`)); else resolve(msg.result);
     } else if (msg.method && msg.sessionId && sessions.has(msg.sessionId)) {
       sessions.get(msg.sessionId)(msg.method, msg.params);
     }
   });
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  let nextId = 1;
+  /** One protocol command. Rejects when the browser has gone or does not answer within `ms`. */
+  const send = (method, params = {}, sessionId, ms = 30000) => new Promise((resolve, reject) => {
+    if (gone) { reject(new CdpError(gone)); return; }
     const id = nextId++;
-    pending.set(id, { resolve, reject, method });
-    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    const timer = setTimeout(() => {
+      if (pending.delete(id)) reject(new CdpError(`The browser did not answer ${method} within ${ms} ms. The page is probably busy in a long or endless loop.`));
+    }, ms);
+    pending.set(id, { resolve, reject, method, timer });
+    try { ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }
+    catch (e) { pending.delete(id); clearTimeout(timer); reject(new CdpError(`Could not talk to the browser: ${e.message}`)); }
   });
 
-  let closed = false;
-  async function close() {
-    if (closed) return;
-    closed = true;
-    try { await Promise.race([send('Browser.close'), new Promise((r) => setTimeout(r, 1500))]); } catch { /* already gone */ }
-    try { ws.close(); } catch { /* ignore */ }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    for (let i = 0; i < 5; i++) {
-      try { rmSync(profile, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 120)); }
-    }
+  let version = { product: '', userAgent: '' };
+  try { version = await send('Browser.getVersion'); } catch { /* old browser: carry on without it */ }
+
+  let closing = null;
+  /** Close the browser, kill it if it lingers and remove its profile. Safe to call twice. */
+  function close() {
+    if (closing) return closing;
+    closing = (async () => {
+      if (!gone) { try { await send('Browser.close', {}, undefined, 1500); } catch { /* it is killed below */ } }
+      failAll('The browser was closed.');
+      try { ws.close(); } catch { /* ignore */ }
+      await kill();
+      await removeProfileSoon(profile);
+      forget();
+    })();
+    return closing;
   }
-  process.once('exit', () => { try { proc.kill('SIGKILL'); } catch { /* ignore */ } });
 
   /** Open a tab. `width`/`height` are CSS pixels; `dpr` is the device pixel ratio. */
   async function newPage({ width = 1200, height = 900, dpr = 1, dark = false, reducedMotion = false } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    const S = (method, params) => send(method, params, sessionId);
+    const S = (method, params, ms) => send(method, params, sessionId, ms);
     const page = {
       console: [],      // { type, text }
       errors: [],       // uncaught exceptions and console.error lines
       failed: [],       // requests that failed or returned >= 400
       requests: [],     // every URL the page asked for
       size: { width, height, dpr },
+      evalTimeout: 20000, // how long eval() waits for the page before calling it stuck
     };
+    const urls = new Map();
     const waiters = new Set();
     sessions.set(sessionId, (method, p) => {
       if (method === 'Runtime.consoleAPICalled') {
@@ -157,21 +310,26 @@ export async function launch({ headless = true, args = [], timeout = 20000 } = {
         if (p.entry.level === 'error') page.errors.push(`${p.entry.text}${p.entry.url ? ' ' + p.entry.url : ''}`);
       } else if (method === 'Network.requestWillBeSent') {
         page.requests.push(p.request.url);
+        urls.set(p.requestId, p.request.url);
       } else if (method === 'Network.responseReceived') {
         if (p.response.status >= 400) page.failed.push(`${p.response.status} ${p.response.url}`);
       } else if (method === 'Network.loadingFailed') {
-        if (!p.canceled) page.failed.push(`${p.errorText} (request ${p.requestId})`);
+        if (!p.canceled) page.failed.push(`${p.errorText} ${urls.get(p.requestId) || `(request ${p.requestId})`}`);
       }
-      for (const w of waiters) if (w.method === method) { waiters.delete(w); w.resolve(p); }
+      for (const w of waiters) if (w.method === method) { waiters.delete(w); clearTimeout(w.timer); w.resolve(p); }
     });
     const waitEvent = (method, ms = 15000) => new Promise((resolve, reject) => {
       const w = { method, resolve };
+      w.timer = setTimeout(() => { if (waiters.delete(w)) reject(new CdpError(`Timed out after ${ms} ms waiting for ${method}.`)); }, ms);
       waiters.add(w);
-      setTimeout(() => { if (waiters.delete(w)) reject(new CdpError(`Timed out after ${ms} ms waiting for ${method}.`)); }, ms);
     });
 
     await Promise.all([S('Page.enable'), S('Runtime.enable'), S('Log.enable'), S('Network.enable')]);
     await S('Network.setCacheDisabled', { cacheDisabled: true });
+    // A page cannot tell this browser from an ordinary one by its name.
+    if (/Headless/.test(version.userAgent || '')) {
+      await S('Emulation.setUserAgentOverride', { userAgent: version.userAgent.replace(/Headless/g, '') }).catch(() => {});
+    }
 
     page.send = S;
     page.setViewport = async (w, h, ratio = page.size.dpr) => {
@@ -186,31 +344,38 @@ export async function launch({ headless = true, args = [], timeout = 20000 } = {
     };
     page.goto = async (url, { timeout: ms = 20000 } = {}) => {
       const loaded = waitEvent('Page.loadEventFired', ms);
-      const res = await S('Page.navigate', { url });
-      if (res.errorText) { loaded.catch(() => {}); throw new CdpError(`Could not open ${url}: ${res.errorText}`); }
+      loaded.catch(() => {});
+      const res = await S('Page.navigate', { url }, ms);
+      if (res.errorText) throw new CdpError(`Could not open ${url}: ${res.errorText}`);
       await loaded;
     };
     /** Evaluate an expression in the page; promises are awaited; the value comes back as JSON. */
-    page.eval = async (expression, { timeout: ms = 20000 } = {}) => {
-      const res = await Promise.race([
-        S('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }),
-        new Promise((_, reject) => setTimeout(() => reject(new CdpError(`Timed out after ${ms} ms evaluating: ${expression.slice(0, 120)}`)), ms)),
-      ]);
+    page.eval = async (expression, { timeout: ms = page.evalTimeout } = {}) => {
+      let res;
+      try { res = await S('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }, ms); }
+      catch (e) {
+        if (/did not answer/.test(e.message)) throw new CdpError(`The page did not answer within ${ms} ms (it is probably stuck in a long or endless loop) while evaluating: ${expression.slice(0, 100)}`);
+        throw e;
+      }
       if (res.exceptionDetails) {
         throw new CdpError(`Page threw: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
       }
       return res.result.value;
     };
-    /** Poll a predicate expression until it is truthy. */
-    page.waitFor = async (expression, { timeout: ms = 15000, interval = 50, what = expression } = {}) => {
-      const t0 = Date.now();
+    /** Poll a predicate expression until it is truthy. The deadline covers the evaluations too. */
+    page.waitFor = async (expression, { timeout: ms = 15000, interval = 40, what = expression } = {}) => {
+      const end = Date.now() + ms;
       for (;;) {
-        const v = await page.eval(expression).catch(() => false);
+        const left = end - Date.now();
+        const v = left > 0 ? await page.eval(expression, { timeout: Math.max(250, left) }).catch((e) => { if (gone) throw e; return false; }) : false;
         if (v) return v;
-        if (Date.now() - t0 > ms) throw new CdpError(`Timed out after ${ms} ms waiting for: ${what}`);
+        if (Date.now() >= end) throw new CdpError(`Timed out after ${ms} ms waiting for: ${what}`);
         await new Promise((r) => setTimeout(r, interval));
       }
     };
+    /** Name of the WebGL2 renderer, or null when the browser cannot make a WebGL2 context. */
+    page.webgl = () => page.eval(`(() => { try { const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) return null;
+      const e = gl.getExtension('WEBGL_debug_renderer_info'); return String(e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'WebGL2'); } catch { return null; } })()`);
     /** PNG bytes of the viewport (or of `clip`, in CSS pixels). */
     page.screenshot = async ({ clip, transparent = false } = {}) => {
       if (transparent) await S('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
@@ -222,7 +387,7 @@ export async function launch({ headless = true, args = [], timeout = 20000 } = {
       return Buffer.from(res.data, 'base64');
     };
     page.mouse = {
-      x: 0, y: 0,
+      x: 0, y: 0, down: false,
       async move(x, y, { steps = 1 } = {}) {
         const x0 = this.x, y0 = this.y;
         for (let i = 1; i <= steps; i++) {
@@ -245,5 +410,5 @@ export async function launch({ headless = true, args = [], timeout = 20000 } = {
     return page;
   }
 
-  return { newPage, close, path };
+  return { newPage, close, path, pid: proc.pid, profile, version: version.product || '' };
 }

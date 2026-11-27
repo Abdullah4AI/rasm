@@ -12,19 +12,59 @@
 <body>
 <div id="figure"></div>
 <script type="module">
-  // The verifier's page: it always loads the skill's own engine (served at /__rasm/), never the figure's copy,
-  // so a figure cannot pass by shipping a changed engine.
-  window.__harness = { state: 'loading', error: null };
+  // The verifier's page. Three rules keep the judge out of the figure's reach:
+  //   1. it always loads the skill's own engine (served at /__rasm/), never the figure's copy;
+  //   2. the two names the verifier reads, window.__harness and window.__figure, are fixed before the figure's code
+  //      runs and cannot be redefined or assigned by it;
+  //   3. every engine method is remembered before the figure's code runs; `tampered` lists the ones a figure replaced,
+  //      on the classes or on its own figure and parts, and the verifier fails the figure for it.
+  let state = 'loading', error = null, fig = null;
+  const pristine = [];                       // { proto, label, name, value, get, set }
+  const remember = (label, proto) => {
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(proto, name);
+      pristine.push({ proto, label, name, value: d.value, get: d.get, set: d.set });
+    }
+  };
+  const has = Object.prototype.hasOwnProperty;
+  const describe = Object.getOwnPropertyDescriptor;
+  let figureProto = null, partProto = null;
+  const tampered = () => {
+    const out = new Set();
+    for (const p of pristine) {
+      const d = describe(p.proto, p.name);
+      if (!d || d.value !== p.value || d.get !== p.get || d.set !== p.set) out.add(`${p.label}.${p.name}`);
+    }
+    const own = (obj, label, proto) => {
+      for (const p of pristine) {
+        if (p.proto !== proto || !has.call(obj, p.name)) continue;
+        const d = describe(obj, p.name);
+        if (typeof d.value === 'function' || d.get || d.set) out.add(`${label}.${p.name}`);
+      }
+    };
+    try {
+      if (fig && figureProto) own(fig, 'figure', figureProto);
+      if (fig && partProto) for (const part of fig.allParts || []) own(part, `part "${part.id || 'unnamed'}"`, partProto);
+    } catch { /* the engine changed shape: the prototype comparison above still stands */ }
+    return [...out];
+  };
+  Object.defineProperty(window, '__harness', { get: () => ({ state, error, tampered: tampered() }), configurable: false, enumerable: false });
+  Object.defineProperty(window, '__figure', { get: () => fig, configurable: false, enumerable: false });
+
   try {
     const q = new URLSearchParams(location.search);
-    const { mount } = await import('/__rasm/rasm.js');
+    const engine = await import('/__rasm/rasm.js');
+    figureProto = engine.Figure ? engine.Figure.prototype : null;
+    if (figureProto) remember('Figure', figureProto);
+    try { partProto = (await import('/__rasm/src/kit.js')).Part.prototype; remember('Part', partProto); } catch { partProto = null; }
     const mod = await import(q.get('figure') || '/figure.js');
     if (!mod.default) throw new Error('The figure module has no default export. End it with: export default { id, build(k) { ... } }');
-    window.__figure = mount(document.getElementById('figure'), mod.default);
-    window.__harness.state = 'ready';
+    fig = engine.mount(document.getElementById('figure'), mod.default);
+    state = 'ready';
   } catch (e) {
-    window.__harness.state = 'error';
-    window.__harness.error = String(e && e.message ? e.message : e);
+    state = 'error';
+    error = String(e && e.message ? e.message : e);
     console.error(e);
   }
 </script>
