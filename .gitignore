@@ -3,3 +3,4 @@ node_modules/
 .rasm/
 *.log
 /out/
+.claude/settings.local.json

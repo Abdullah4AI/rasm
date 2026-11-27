@@ -1,0 +1,23 @@
+{
+  "name": "rasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interactive 3D line illustrations in three.js: an engine, a command line and a browser-driven verifier, packaged as an agent skill.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Abdullah4AI",
+  "homepage": "https://github.com/Abdullah4AI/rasm#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Abdullah4AI/rasm.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.?(c|m)js\"",
+    "verify:examples": "node skills/rasm/scripts/rasm.mjs verify --all examples",
+    "doctor": "node skills/rasm/scripts/rasm.mjs doctor",
+    "rasm": "node skills/rasm/scripts/rasm.mjs"
+  }
+}

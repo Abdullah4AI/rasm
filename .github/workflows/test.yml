@@ -1,0 +1,48 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The runner's preinstalled Chrome is used as it is. Containers and CI need its sandbox switched off.
+      RASM_NO_SANDBOX: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # There is nothing to install: the project has no dependencies.
+      - name: Check the environment (Node, browser, WebGL, ffmpeg)
+        run: npm run doctor
+
+      - name: Unit and command-line tests
+        run: npm test
+
+      - name: Verify every example in a real browser
+        run: npm run verify:examples
+
+      - name: A figure fresh from the template passes verify
+        run: |
+          node skills/rasm/scripts/rasm.mjs new "$RUNNER_TEMP/first-figure"
+          node skills/rasm/scripts/rasm.mjs verify "$RUNNER_TEMP/first-figure"
+
+      - name: Keep the frames the verifier looked at
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-frames
+          path: |
+            examples/*/.rasm/verify/sheet.png
+            examples/*/.rasm/verify/report.json
+          include-hidden-files: true
+          if-no-files-found: ignore
