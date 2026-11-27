@@ -12,13 +12,14 @@ pictures and measurements, whether it works.
 
 Everything is in this folder. Nothing is downloaded. Needs Node 22+ and any Chrome, Chromium, Edge or Brave.
 
-```
+```sh
 RASM="node <this skill folder>/scripts/rasm.mjs"
 $RASM doctor                          # once: Node, browser, WebGL, ffmpeg
 $RASM new figures/desk-lamp           # figure.js + index.html + rasm/ (the engine, for hosting)
-$RASM verify figures/desk-lamp        # the judge. Read its report, then LOOK at the sheet it prints
+$RASM verify figures/desk-lamp        # the judge. Read its report, then LOOK at the sheet it writes
 $RASM shot figures/desk-lamp -o lamp.png --style spot --theme dark
 $RASM video figures/desk-lamp -o lamp.mp4 --size 1080x1920
+$RASM help <command>                  # every option of one command
 ```
 
 ## The loop
@@ -36,22 +37,27 @@ Work in this order. Do not skip the looking.
 2. **Plan sizes on paper.** A parts table: name, maker, size, position. z is up, the ground is z = 0, the front
    faces -y, the right side faces +x. Keep the whole object about 4 to 8 units wide. Stand parts on each other
    with `.on(other)`, never by guessing heights.
-3. **Scaffold and write** `figure.js` (`$RASM new <dir>`). Read `references/api.md` once; open the other
-   references when you need them.
-4. **Verify.** `$RASM verify <dir>`. It runs the real figure in a real browser and exits 0 only if every check
-   passes. Read every FAIL and WARN: each says what was measured, where, and how to fix it.
+3. **Scaffold and write** `figure.js` (`$RASM new <dir>`). Read `references/api.md` and `references/shapes.md`
+   once; open the other references when you need them.
+4. **Verify.** `$RASM verify <dir>` (add `--quick` while the shape is still changing). It runs the real figure in a
+   real browser and exits 0 only if every check passes. Read every FAIL and WARN: each says what was measured,
+   where, and how to fix it. `references/verify.md` explains every check.
 5. **Look.** Open the contact sheet it wrote (`<dir>/.rasm/verify/sheet.png`) with the Read tool. A passing report
-   is necessary, not sufficient: only your eyes can tell whether it looks like the object. Check the list in
-   "What to look for" below. For a closer look: `$RASM shot <dir> -o x.png --size 1400x1050 --dpr 2`.
+   is necessary, not sufficient: only eyes can tell whether it looks like the object. Use the list in "What to look
+   for" below. For a closer look: `$RASM shot <dir> -o x.png --size 1400x1050 --dpr 2`.
+   **If you can start a helper that has not seen the request** (a subagent), run the blind test: make
+   `$RASM shot <dir> -o blind.png --size 480x360 --style ink --theme light --stage 0`, give the helper only that
+   picture and ask "What object is this? Answer in five words or fewer." If it does not name your object, the
+   silhouette is not specific enough: fix that before anything else.
 6. **Fix and repeat** from step 4. If the same failure survives three rounds, stop and show the user the report
    and the sheet instead of guessing a fourth time.
 7. **Deliver.** Say what you made, show a picture (`$RASM shot`), and state plainly how it was verified:
-   "verify: pass, 28 checks" or which checks warned, or "not verified" with the reason. Never say it works
-   without a passing `verify` run on the final file. The stamp `rasm.verify.json` beside the figure records it.
+   "verify: pass, 39 checks", or which checks warned, or "not verified" with the reason. Never say it works
+   without a passing full `verify` run on the final file. The stamp `rasm.verify.json` beside the figure records it.
 
 ## A figure
 
-One module, a default export, **no imports**, no `Math.random`, no `Date.now`, no network, no DOM.
+One module, a default export, **no imports**, no `Math.random`, no `Date.now`, no timers, no network, no DOM.
 
 ```js
 export default {
@@ -86,32 +92,45 @@ export default {
 ```
 
 The four things a hero gives you in `update`, with no handlers to write:
-`f.hover(id)` 0..1 while the pointer is over it, `f.press(id)` a quick 0..1..0 dip on click, `f.on(id)` a 0/1 toggle
-that eases, `f.clicks(id)` the click count. For anything else, declare `states` and set them in `on.click` /
-`on.hover` / `on.leave` (see `references/motion.md`).
+`f.hover(id)` 0..1 while the pointer is over it, `f.press(id)` 0..1 while it is held down, `f.on(id)` a 0/1 toggle
+that eases, `f.clicks(id)` the click count. For anything else, declare `states` and set them in `on.click`,
+`on.hover`, `on.leave`, `on.down`, `on.up` (see `references/motion.md`).
+
+A drawing that should answer nothing (a plain isometric icon) says `hero: false` in the definition and gives colour
+with `.accent()` on a part.
 
 ## Modelling in one page
 
-Full list in `references/shapes.md`; the Part API in `references/api.md`.
+Full list, defaults and a "how do I make X" table in `references/shapes.md`; the Part API in `references/api.md`.
 
 - **2D shapes** (centred on the origin): `k.rect(w, h)`, `k.rrect(w, h, r)`, `k.circle(r)`, `k.ellipse`, `k.pill`,
-  `k.ngon`, `k.star`, `k.ring`, `k.sector`, `k.gear`, `k.poly(points, { round })`, `k.path('M ... Z')` (SVG path
-  data), `shape.hole(other, x, y)`.
-- **Solids** (stand on z = 0, centred in x and y): `k.box(w, d, h, { r, round })`, `k.prism(shape, h, { round,
-  taper, axis })`, `k.cylinder`, `k.cone`, `k.pyramid`, `k.sphere`, `k.dome`, `k.capsule`, `k.torus`, `k.wedge`,
-  `k.lathe(profile)`, `k.tube(points, r)`, `k.sweep(shape, points)`, `k.mesh(geometry)`, and more in the reference.
-  `axis: 'y'` reads the shape as a front view and gives it depth; `axis: 'x'` reads it as a side view.
+  `k.ngon`, `k.star`, `k.ring`, `k.sector`, `k.gear`, `k.poly(points, { round })`, `k.spline(points)`,
+  `k.path('M ... Z')` (SVG path data), and on any shape `.hole(other, x, y)`, `.round(r)`, `.offset(d)`.
+- **Solids** (stand on z = 0, centred in x and y): `k.box(w, d, h, { r, round })`, `k.rbox` (every edge rounded),
+  `k.prism(shape, h, { round, taper })`, `k.cylinder`, `k.cone`, `k.pyramid`, `k.sphere`, `k.dome`, `k.capsule`,
+  `k.torus`, `k.wedge`, `k.lathe(profile)` (anything turned: bottles, bowls, knobs), `k.loft(sections)` (a skin
+  through different outlines), `k.tube(points, r)` and `k.sweep(shape, points)` (pipes, handles, cables),
+  `k.surface(fn, nu, nv)` (organic skins, terrain), `k.hull(points)`, `k.polyhedron`, `k.mesh(geometry)`.
+  `axis: 'y'` reads a shape as a front view and gives it depth; `axis: 'x'` reads it as a side view; then `.sit()`.
+- **Paths** for tubes, sweeps and strokes: `k.arc`, `k.helix`, `k.bezier`, `k.polyline(points, { round })`, `k.hang`.
 - **Flat marks**: `k.face(shape, { plane })` a filled patch on a surface (a screen, a label area), `k.outline(shape,
   { plane })`, `k.stroke(points)`. Planes: `'xy'` on top, `'xz'` facing front, `'yz'` facing right. Put marks a
   hair in front of the surface (0.002) so they are never buried.
 - **Place**: `.at(x, y, z)`, `.on(other, dx, dy)` (stand on top, centred), `.sit(z)`, `.rot(rx, ry, rz)` degrees,
-  `.pivot(x, y, z)` for hinges. **Group**: `k.group(a, b)`, `parent.add(child)`, `k.grid(nx, ny, dx, dy, make)`.
+  `.pivot(x, y, z)` for hinges. Rotate first, then place. **Group**: `k.group(a, b)`, `parent.add(child)`,
+  `k.grid(nx, ny, dx, dy, make)`.
+- **Parts may overlap.** Where two parts meet or pass through each other the engine draws the seam, so a spout can
+  simply be pushed into the kettle.
 - **Identity and look**: `.name('lid')`, `.hero()`, `.accent()`, `.tone('detail')`, `.dash()`, `.ghost()`,
-  `.fillWith('plate' | 'none' | 'ink' | 'accent')`. Leave colour to the style: a figure made well works in all nine.
+  `.fillWith('plate' | 'none' | 'ink' | 'accent')`. Leave colour to the style: a figure made well works in all nine
+  (`references/styles.md`).
 - **Motion in `update`**: `.offset(dx, dy, dz)`, `.turn(rx, ry, rz)`, `.grow(s)`, `.alpha(a)`, `.draw(p)`;
-  helpers `f.ramp(t, t0, t1)`, `f.pulse(...)`, `f.clamp`, `f.lerp`.
+  helpers `f.ramp(t, t0, t1)`, `f.pulse(...)`, `f.clamp`, `f.lerp`. Demo steps: `hover`, `click`, `hold`, `move`,
+  `turn`, `leave`. Leave `duration` out and the loop fits the demo.
 - If a move takes a part outside the rest silhouette (a lid swinging open, a drawer sliding out), tell the frame:
   `fit: { include: [[x, y, z]] }` with the far point.
+- Identical parts that each answer on their own (the keys of a keypad) take numbered hero ids,
+  `.hero('key-' + n)`, and count as one hero family. Parts that move together share one id.
 
 ## What to look for on the sheet
 
@@ -119,8 +138,8 @@ The verifier measures; you judge. On every sheet ask:
 
 1. **Would a stranger name the object** from the thumbnail in two seconds? If not, the silhouette is generic: add
    the parts that make it that thing, exaggerate proportions slightly, drop detail that does not change the outline.
-2. **Is anything floating, sunk or poking through** something else? Parts must sit on or in each other the way the
-   real thing is assembled. `.on()` is exact; hand-typed z values usually are not.
+2. **Is anything floating, sunk or poking through** something else in a way the real thing would not? The verifier
+   cannot see this. `.on()` is exact; hand-typed z values usually are not.
 3. **Is the hero obvious and reachable**, and does its move make sense? Look at the hover, click and demo frames.
 4. **Is it calm?** No hatch of parallel lines, no speckle of tiny parts. In dense areas (keys, vents, windows) use
    fewer, simpler parts: `rim: false`, no fillet, or one stroke instead of a solid.
@@ -134,20 +153,30 @@ The verifier measures; you judge. On every sheet ask:
 - No text, labels, logos, brand names or real people in the drawing. Words belong to the host page.
 - No images, fonts, models or scripts loaded from anywhere. Everything is drawn in code.
 - No editing the engine to make a figure pass. The verifier always uses this skill's engine, so a changed copy is
-  ignored. If a shape is missing, build it with `k.poly`, `k.lathe`, `k.sweep`, `k.surface` or `k.mesh`.
+  ignored. If a shape is missing, build it with `k.poly`, `k.lathe`, `k.loft`, `k.sweep`, `k.surface` or `k.mesh`.
 - No silencing a check. If a check is wrong for your figure, say so to the user and leave the stamp as it is.
+
+## Delivering
+
+- **A page**: the figure's folder is ready to host: `index.html`, `figure.js` and `rasm/` (the engine). To put it
+  in an existing page use `mount()`, the `<rasm-figure>` element or an iframe (`references/embedding.md`).
+- **A picture**: `$RASM shot <dir> -o out.png [--size 1600x1200 --dpr 2 --style bits --theme dark --transparent]`;
+  every style on one sheet: `$RASM sheet <dir> -o styles.png`.
+- **A video** of the scripted demo (needs ffmpeg): `$RASM video <dir> -o out.mp4 --size 1080x1920`. `--size` is
+  the output size in pixels (1080x1920 portrait, 1920x1080 landscape, 1080x1080 square); also `--fps`, `--loops`,
+  `--hold`, `--format mp4|webm|mov|gif`, `--transparent`. The loop is seamless. Details in `references/export.md`.
 
 ## References
 
-Read `api.md` first, the rest on demand.
+Read `api.md` and `shapes.md` first, the rest on demand.
 
 - `references/api.md`: the figure definition, the coordinate system, parts, placing, look, the frame and camera.
-- `references/shapes.md`: every 2D shape and solid maker, with defaults, origins and a "how do I make X" table.
+- `references/shapes.md`: every 2D shape, solid and path maker, with defaults, origins and a "how do I make X" table.
+- `references/recipes.md`: worked patterns: hinged lids, drawers, dials, fans, cables, turned objects, repeats.
 - `references/motion.md`: the clock, `update(f)`, states and springs, intros, the demo script, looping.
 - `references/interaction.md`: pointer, touch and keyboard behaviour, hero families, handlers and events.
-- `references/styles.md`: the nine styles, tones, the accent colour, custom styles.
+- `references/styles.md`: the nine styles, tones, the accent colour, patterns, custom styles.
 - `references/verify.md`: every check the verifier runs, what its messages mean, and how to read the sheet.
-- `references/recipes.md`: worked patterns: hinged lids, buttons, drawers, dials, wheels, cables, screens, repeats.
 - `references/embedding.md`: putting a figure on a page: `mount`, `<rasm-figure>`, iframe, URL parameters, events.
 - `references/export.md`: PNG, contact sheets and video (sizes, formats, transparency).
 - `templates/`: what `rasm new` starts from. `engine/rasm.js`: the engine entry; its header is the API in brief.

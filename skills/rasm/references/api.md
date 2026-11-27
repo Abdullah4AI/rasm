@@ -13,15 +13,18 @@ wrong in plain words; `rasm verify` runs it for real.
 | `accent` | `'#rrggbb'` | `'#f5821f'` | the one colour; the style derives every other tone |
 | `theme` | `'auto'` `'light'` `'dark'` | `'auto'` | auto follows the visitor's system setting |
 | `camera` | object | iso | `{ view, azimuth, elevation, zoom }`; views: `iso` `dimetric` `low` `high` `front` `side` `top` |
-| `stage` | object or `false` | grid + footprint | `{ grid: true or step, footprint: true or margin }` |
-| `intro` | name or object | `'assemble'` | `assemble` `trace` `wipe` `pop` `fade` `rise` `none`, or `{ type, dur, stagger, delay, from, dist }` |
-| `duration` | seconds | intro + 2.5 | length of the scripted loop (demo, video) |
+| `stage` | object or `false` | grid + footprint | `{ grid: true or step, footprint: true or margin, seams: false }` (seams: the lines where parts meet) |
+| `intro` | name or object | `'assemble'` | `assemble` `trace` `wipe` `pop` `fade` `rise` `none`, or `{ type, dur, stagger, delay, from, dist, out }` |
+| `duration` | seconds | fits the intro and the demo | length of the scripted loop (demo, video) |
 | `fit` | object | | `{ pad: 0.14, include: [[x, y, z], ...] }` points the frame must contain |
 | `build(k)` | function | required | make the parts; may return references, given back as `f.refs` |
 | `states` | object | | named values that events push and springs smooth (motion.md) |
-| `on` | object | | `{ hover(id, s), leave(id, s), click(id, s) }` |
+| `on` | object | | `{ hover(id, s), leave(id, s), down(id, s), up(id, s), click(id, s) }` |
 | `update(f)` | function | hero lifts and dips | pose the parts for time `f.t` |
-| `demo` | array | | scripted pointer steps (motion.md) |
+| `demo` | array | | scripted pointer steps: `hover`, `click`, `hold`, `move`, `turn`, `leave` (motion.md) |
+| `cursor` | `'hand'` `'arrow'` `false` | `'hand'` | the drawn cursor of the demo |
+| `hero` | `false` | | declares a still: no part answers the pointer (use `.accent()` for colour) |
+| `aspect` | string | `'4 / 3'` | the frame's shape when the host element has no height of its own |
 | `seed` | number | 1 | changes the random-looking detail of styles (digits, grain, pencil wobble) |
 
 Unknown fields are rejected, so a typo cannot hide.
@@ -41,6 +44,7 @@ Unknown fields are rejected, so a typo cannot hide.
 `build(k)` creates parts with the kit `k`. Every maker returns a `Part`. There are three kinds:
 
 - **solid**: faces and lines. Faces are painted (by default with the background colour) so near parts hide far ones.
+  Solids may touch and overlap freely: the engine draws a seam line where two parts meet or pass through each other.
 - **stroke**: lines only (`k.stroke`, `k.outline`, `k.strokes`). Hides nothing.
 - **group**: no geometry (`k.group`, `k.grid`, `k.ringOf`). Moves its children together.
 
@@ -87,7 +91,7 @@ parent in `update` and the children follow (a lid with a knob; a wheel with spok
 | `.weight(s)` | line width multiplier |
 | `.ghost()` | lines only: no faces, hides nothing (glass, a cage, a guide) |
 | `.fillWith(mode)` | `'auto'` (style decides) `'plate'` `'none'` `'ink'` `'accent'` or `'#rrggbb'` |
-| `.pattern(false or { band: [z0, z1], cell, density })` | wall print in styles that have one (`bits`) |
+| `.pattern(false or { ... })` | wall print (`bits`) or hatching (`sketch`) for this part; options in styles.md |
 | `.intro(type or { type, delay, dur, from, dist })` | this part (with its children) enters its own way |
 | `.hide()` | invisible in the rest pose; show it from `update` with a state |
 

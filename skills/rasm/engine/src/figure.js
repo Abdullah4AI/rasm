@@ -15,7 +15,7 @@ export const VERSION = '0.1.0';
 
 const VIEWS = { iso: [-45, 35.264], dimetric: [-45, 30], low: [-45, 20], high: [-45, 50], front: [-90, 0], side: [0, 0], top: [-90, 89.9] };
 const INTROS = ['assemble', 'trace', 'wipe', 'pop', 'fade', 'rise', 'none'];
-const DEF_KEYS = ['id', 'title', 'style', 'accent', 'theme', 'camera', 'stage', 'intro', 'duration', 'build', 'states', 'on', 'update', 'demo', 'fit', 'aspect', 'seed', 'hero'];
+const DEF_KEYS = ['id', 'title', 'style', 'accent', 'theme', 'camera', 'stage', 'intro', 'duration', 'build', 'states', 'on', 'update', 'demo', 'cursor', 'fit', 'aspect', 'seed', 'hero'];
 
 /**
  * Check a figure definition and return it. Throws with a plain-language message that says what to fix.
@@ -30,6 +30,7 @@ export function figure(def) {
   const introType = typeof def.intro === 'string' ? def.intro : def.intro?.type;
   if (introType && !INTROS.includes(introType)) throw new Error(`rasm: there is no intro "${introType}". Intros: ${INTROS.join(', ')}.`);
   if (def.accent) hex(def.accent);
+  if (def.hero !== undefined && def.hero !== false) throw new Error(`rasm: in the definition, hero can only be false (a still with no interactive part), got ${JSON.stringify(def.hero)}. To make a part the hero, call .hero() on it in build().`);
   if (def.demo && !Array.isArray(def.demo)) throw new Error('rasm: demo must be a list of steps like { at: 2, click: "lid" }.');
   return Object.freeze({ ...def, __rasm: true });
 }

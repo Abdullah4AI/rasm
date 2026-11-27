@@ -308,7 +308,7 @@ export async function verify(target, opts = {}) {
     report.figure = info.id; report.engine = info.version;
     const def = await s.fig(`({ demo: (f.def.demo || []).map((d) => ({ at: d.at, click: d.click || null, hover: d.hover || null, leave: !!d.leave })),
       intro: typeof f.def.intro === "string" ? f.def.intro : (f.def.intro && f.def.intro.type) || "assemble", customStyle: !!f.def.style && typeof f.def.style === "object",
-      hasUpdate: !!f.def.update, pad: (f.def.fit && f.def.fit.pad) ?? 0.14 })`);
+      hasUpdate: !!f.def.update, pad: (f.def.fit && f.def.fit.pad) ?? 0.14, still: f.def.hero === false })`);
     const rest = Math.max(info.introEnd + 1.5, 2);
     const margin = Math.min(W, H) * LIMITS.marginShare;
     // `own`: the look on screen is the figure's own style object, whose lines may be any colour
@@ -351,7 +351,9 @@ export async function verify(target, opts = {}) {
 
     // heroes: can a pointer reach them, and are they big enough to hit
     const probes = new Map();
-    if (!info.heroes.length) add('structure.hero', 'structure', 'fail', 'No hero part', 'Every figure has one hero: the part that carries the message, takes the accent colour and answers the pointer. No part is marked.', 'Call .hero() on that part: `k.box(...).name("lid").hero()`.', { measured: 0, expected: 'one hero' });
+    if (def.still && info.heroes.length) add('structure.hero', 'structure', 'fail', 'The figure says `hero: false` but has a hero', `Heroes: ${quote(info.heroes.map((h) => h.id))}.`, 'Remove `hero: false` from the definition, or remove .hero() from the parts (use .accent() for colour without interaction).');
+    else if (def.still) add('structure.hero', 'structure', 'pass', 'A still: no hero, by design (hero: false)');
+    else if (!info.heroes.length) add('structure.hero', 'structure', 'fail', 'No hero part', 'Every figure has one hero: the part that carries the message, takes the accent colour and answers the pointer. No part is marked.', 'Call .hero() on that part: `k.box(...).name("lid").hero()`. If the drawing is meant to be a still that answers nothing, say so in the definition: `hero: false`.', { measured: 0, expected: 'one hero' });
     else {
       // Heroes whose ids differ only by a trailing number (key-0, key-1, ...) are ONE family of identical parts that
       // each answer on their own, like the keys of a keypad. A family counts as one hero.
@@ -502,7 +504,8 @@ export async function verify(target, opts = {}) {
     // ---------------------------------------------------------------- 5 demo
     stage = 'demo';
     let demoMarks = [];
-    if (!def.demo.length) add('demo.present', 'demo', 'warn', 'No demo script', 'Without `demo` a video or a recorded loop shows nothing happening.', 'Add demo: [{ at: 2, hover: "id" }, { at: 2.6, click: "id" }, { at: 4.5, leave: true }].');
+    if (!def.demo.length && def.still) skip('demo.present', 'demo', 'No demo', 'A still has nothing to demonstrate.');
+    else if (!def.demo.length) add('demo.present', 'demo', 'warn', 'No demo script', 'Without `demo` a video or a recorded loop shows nothing happening.', 'Add demo: [{ at: 2, hover: "id" }, { at: 2.6, click: "id" }, { at: 4.5, leave: true }].');
     else if (!info.heroes.length) skip('demo.load', 'demo', 'Demo not checked', 'The demo points at heroes and the figure has none yet.');
     else if (!restOk) skip('demo.load', 'demo', 'Demo not checked', 'The rest frame has to be right first.');
     else {
