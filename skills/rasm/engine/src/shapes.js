@@ -93,12 +93,18 @@ export class Shape2 {
   /** Grow (d > 0) or shrink (d < 0) the outline. Holes move the opposite way. Meant for small d on tidy shapes. */
   offset(d) {
     finite(d, 'offset distance');
-    const move = (loop, what) => {
+    const loops = this.loops;
+    const move = (loop, li) => {
+      const what = li === 0 ? 'the outline' : 'a hole';
       const { points, limit } = insetLoopMerging(loop, -d);
       if (limit !== null) throw new Error(`rasm: offset(${d}) is more than ${what} can take: it closes up at about ${Math.round(Math.abs(limit) * 1000) / 1000}. Use a smaller offset.`);
+      // a neck, a wall or a gap narrower than twice the offset folds the new outline over itself
+      if (!insetKeepsClear(loops, li, points, -d)) throw new Error(`rasm: offset(${d}) is more than this shape can take: somewhere ${d < 0 ? 'it is' : 'a gap in it is'} narrower than ${Math.round(Math.abs(2 * d) * 1000) / 1000}, so ${what} would fold over itself or run into another edge. Use a smaller offset.`);
       return points;
     };
-    return new Shape2(move(this.outer, 'the outline'), this.holes.map((h) => move(h, 'a hole')));
+    const moved = loops.map(move);
+    if (findCrossing(moved)) throw new Error(`rasm: offset(${d}) is more than this shape can take: the moved outline and holes would cross. Use a smaller offset.`);
+    return new Shape2(moved[0], moved.slice(1));
   }
 
   /** Fillet every corner of the outline and of the holes with radius r (clamped where an edge is too short). */
@@ -228,6 +234,92 @@ export function insetLoopMerging(pts, d) {
   const points = new Array(n);
   for (const v of act) for (const i of v.members) points[i] = [v.x, v.y];
   return { points, limit };
+}
+
+/**
+ * Segments put into a square grid, so the ones within `reach` of a point are found without testing them all.
+ * `segs` is a list of [a, b]; near(p) returns the indices of the segments whose box, grown by reach, holds p.
+ */
+function segmentGrid(segs, reach) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [a, b] of segs) for (const p of [a, b]) { if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0]; if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1]; }
+  const w = maxX - minX, h = maxY - minY;
+  // about one segment per cell, never cells smaller than the reach (a segment then covers few of them)
+  const cell = Math.max(reach, Math.sqrt((w * h) / Math.max(1, segs.length)), 1e-6 * Math.hypot(w, h), 1e-300);
+  const nx = Math.floor((w + 2 * reach) / cell) + 1, ny = Math.floor((h + 2 * reach) / cell) + 1;
+  const ox = minX - reach, oy = minY - reach;
+  const cells = new Map();
+  segs.forEach(([a, b], s) => {
+    const x0 = Math.max(0, Math.floor((Math.min(a[0], b[0]) - reach - ox) / cell)), x1 = Math.min(nx - 1, Math.floor((Math.max(a[0], b[0]) + reach - ox) / cell));
+    const y0 = Math.max(0, Math.floor((Math.min(a[1], b[1]) - reach - oy) / cell)), y1 = Math.min(ny - 1, Math.floor((Math.max(a[1], b[1]) + reach - oy) / cell));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const k = y * nx + x, list = cells.get(k);
+      if (list) list.push(s); else cells.set(k, [s]);
+    }
+  });
+  const none = [];
+  return (p) => {
+    const x = Math.floor((p[0] - ox) / cell), y = Math.floor((p[1] - oy) / cell);
+    if (x < 0 || y < 0 || x >= nx || y >= ny) return none;
+    return cells.get(y * nx + x) || none;
+  };
+}
+
+/**
+ * Is `points` a sound inset of loop `li` of `loops` by d (as insetLoopMerging returns it, one point per point of
+ * the loop)? A true offset keeps its distance: every point of it stays more than |d| from every edge of the
+ * outline and the holes, apart from the edges it came from. Where the material is too narrow for d (a neck, a
+ * wall, a gap between holes) the inset folds over itself, often along edges that only touch, and this says no.
+ * Two segments that do not cross are closest at an end of one of them, so ring points are tested against the
+ * original edges and original points against the ring's edges; crossings are left to findCrossing.
+ * `margin` (default 0) asks for that much more room.
+ */
+export function insetKeepsClear(loops, li, points, d, margin = 0) {
+  const loop = loops[li], m = points.length;
+  if (m !== loop.length || d === 0) return true;
+  // strictly more than |d|: at exactly |d| two parts of the ring touch. `margin` keeps them that much further
+  // apart, for a mesh that welds points closer than that.
+  const need = Math.abs(d) * (1 + 1e-7) + margin;
+  const tiny = 1e-9 * (1 + loopLength(loop));
+  const at = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tiny;
+  // points that merged on the way in sit together as a run: back[i] steps before point i and fwd[i] after it
+  const back = new Int32Array(m), fwd = new Int32Array(m);
+  for (let i = 0; i < m; i++) {
+    let b = 0, f = 0;
+    while (b < m - 1 && at(points[(i - b - 1 + m) % m], points[i])) b++;
+    while (f < m - 1 - b && at(points[(i + f + 1) % m], points[i])) f++;
+    back[i] = b; fwd[i] = f;
+  }
+  // is edge j of this loop one that point i came from (its own two, or those of the points merged with it)?
+  const own = (i, j) => { const k = (((j - i) % m) + m) % m; return k <= fwd[i] || k >= m - 1 - back[i]; };
+  const orig = [];                              // every edge of every loop: [a, b, loop, index]
+  loops.forEach((l, L) => l.forEach((p, j) => orig.push([p, l[(j + 1) % l.length], L, j])));
+  const nearOrig = segmentGrid(orig, need);
+  for (let i = 0; i < m; i++) {
+    for (const s of nearOrig(points[i])) {
+      const [a, b, L, j] = orig[s];
+      if (L === li && own(i, j)) continue;
+      if (pointSegment(points[i], a, b) < need) return false;
+    }
+  }
+  const ring = points.map((p, j) => [p, points[(j + 1) % m]]);
+  const nearRing = segmentGrid(ring, need);
+  for (let L = 0; L < loops.length; L++) {
+    for (let i = 0; i < loops[L].length; i++) {
+      const p = loops[L][i];
+      for (const j of nearRing(p)) {
+        if (L === li && own(i, j)) continue;
+        if (pointSegment(p, ring[j][0], ring[j][1]) < need) return false;
+      }
+    }
+  }
+  // and the ring must still lie in the material: inside the outline (or outside a hole) for an inward move
+  const pts = points.filter((p, i) => i === 0 || !at(p, points[i - 1]));
+  if (pts.length < 3) return false;
+  // a loop that shrinks evenly (a star, a needle) can pass through a point and come out turned inside out
+  if (!(signedArea(pts) * signedArea(loop) > 0)) return false;
+  const inside = pointInLoop(pts[0], loop);
+  return li === 0 ? inside === d > 0 : inside === d < 0;
 }
 
 const cross2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);

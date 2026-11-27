@@ -49,7 +49,7 @@ A shape never changes; each method returns a new one:
 | `.hole(shape, x, y)` | cuts `shape` out, with its origin at (x, y) |
 | `.translate(x, y)` `.rotate(deg)` `.scale(sx, sy)` `.mirror()` `.center()` | moves it; `rotate` is counter-clockwise; `mirror` flips left to right |
 | `.round(r, seg)` | fillets every corner, of holes too |
-| `.offset(d)` | grows (`d > 0`) or shrinks the outline; holes go the other way |
+| `.offset(d)` | grows (`d > 0`) or shrinks the outline; holes go the other way. Refused where a neck, wall or gap is narrower than `2 * d` |
 | `.bounds()` `.area` `.perimeter` `.outer` `.holes` | measurements and the raw point lists |
 
 ```js
@@ -253,8 +253,9 @@ retro-terminal example).
 - **A smooth solid is only its silhouette.** A sphere is a circle and a capsule is a stadium until you give them
   marks: a band (`k.outline`), a rim, a seam. `k.rbox` draws the outlines of its flat faces for this reason.
 - **Fillets and drafts are reduced to fit, silently.** `round` and `roundBottom` cannot exceed half the height, and
-  no inset can go past the point where the outline (or the wall round a hole) closes up. If a fillet looks smaller
-  than you asked for, the outline is too narrow for it there.
+  no inset can go past the point where the outline (or the wall round a hole) closes up: a neck, a wall or a gap
+  between holes takes a fillet or draft of a little under half its width. If a fillet looks smaller than you asked
+  for, the outline is too narrow for it there.
 - **A crease is drawn only where faces meet at more than 32 degrees** (8 for `k.polyhedron` and `k.hull`). A gentle
   shoulder or a shallow ridge gets no line. Pass `crease: 20` to the solid to draw it, or a larger angle to hide a
   line you do not want.

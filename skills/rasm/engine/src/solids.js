@@ -12,7 +12,7 @@
 import { ShapeUtils, Vector2 } from '../three.js';
 import {
   Shape2, insetLoopMerging, findCrossing, checkShape, circle, rrect, rect, signedArea, loopLength,
-  startAtAngle, loopParams, sampleLoop, pointInLoop, finite, positive, notNegative, whole,
+  startAtAngle, loopParams, sampleLoop, pointInLoop, finite, positive, notNegative, whole, insetKeepsClear,
 } from './shapes.js';
 import { weld, boundsOf, defaultWeld } from './edges.js';
 
@@ -200,8 +200,10 @@ function sideProfile(height, rt, rb, taper, seg) {
     .map(([inset, z]) => [inset + (taper * z) / height, z]);
 }
 
-/** Can every loop be inset by each of these amounts without closing up or running into another loop? */
-function insetsFit(loops, amounts) {
+/** Can every loop be inset by each of these amounts without closing up, folding or running into another loop? */
+function insetsFit(loops, amounts, size) {
+  // two sides of a ring nearer than a few weld tolerances of the solid (`size` across) would be welded into one
+  const margin = 4 * defaultWeld(size);
   for (const d of amounts) {
     if (d === 0) continue;
     const rings = [];
@@ -210,9 +212,12 @@ function insetsFit(loops, amounts) {
       if (limit !== null) return false;
       const { pts } = distinct(points, 1e-9 * (1 + loopLength(loop)));
       if (pts.length < 3) return false;
+      // where a neck or a wall is too narrow the ring folds over itself, often along edges that only touch,
+      // which findCrossing cannot see: a sound inset keeps more than |d| from every other edge
+      if (!insetKeepsClear(loops, rings.length, points, d, margin)) return false;
       rings.push(pts);
     }
-    if (findCrossing(rings)) return false;
+    if (findCrossing(rings) || findCrossing([...rings, ...loops])) return false;
     // no edges cross, so one point tells whether a hole is still inside the outline and clear of the other holes
     for (let h = 1; h < rings.length; h++) {
       if (!pointInLoop(rings[h][0], rings[0])) return false;
@@ -251,9 +256,11 @@ export function extrude(shape, height, o = {}) {
 
   // shrink a draft, then the fillets, until every ring is a sound outline
   const range = (prof) => [Math.min(...prof.map((p) => p[0])), Math.max(...prof.map((p) => p[0]))];
-  if (taper !== 0 && !insetsFit(loops, [taper])) taper *= 0.9 * largestShare((s) => insetsFit(loops, [taper * s]));
-  if ((rt > 0 || rb > 0) && !insetsFit(loops, range(sideProfile(height, rt, rb, taper, seg)))) {
-    const s = 0.96 * largestShare((k) => insetsFit(loops, range(sideProfile(height, rt * k, rb * k, taper, seg))));
+  const extent = Math.hypot(shape.bounds().w, shape.bounds().h, height);
+  const fit = (amounts) => insetsFit(loops, amounts, extent);
+  if (taper !== 0 && !fit([taper])) taper *= 0.9 * largestShare((s) => fit([taper * s]));
+  if ((rt > 0 || rb > 0) && !fit(range(sideProfile(height, rt, rb, taper, seg)))) {
+    const s = 0.96 * largestShare((k) => fit(range(sideProfile(height, rt * k, rb * k, taper, seg))));
     rt *= s; rb *= s;
   }
   const prof = sideProfile(height, rt, rb, taper, seg);
