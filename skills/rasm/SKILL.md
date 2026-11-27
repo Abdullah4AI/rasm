@@ -36,7 +36,7 @@ Work in this order. Do not skip the looking.
    If the user sent a reference picture, say what you see in it (parts, proportions, what moves) before you build.
 2. **Plan sizes on paper.** A parts table: name, maker, size, position. z is up, the ground is z = 0, the front
    faces -y, the right side faces +x. Keep the whole object about 4 to 8 units wide. Stand parts on each other
-   with `.on(other)`, never by guessing heights.
+   with `.on(other)`, never by guessing heights (also a child on its parent: `knob.on(lid); lid.add(knob);`).
 3. **Scaffold and write** `figure.js` (`$RASM new <dir>`). Read `references/api.md` and `references/shapes.md`
    once; open the other references when you need them.
 4. **Verify.** `$RASM verify <dir>` (add `--quick` while the shape is still changing). It runs the real figure in a
@@ -118,7 +118,8 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
   hair in front of the surface (0.002) so they are never buried.
 - **Place**: `.at(x, y, z)`, `.on(other, dx, dy)` (stand on top, centred), `.sit(z)`, `.rot(rx, ry, rz)` degrees,
   `.pivot(x, y, z)` for hinges. Rotate first, then place. **Group**: `k.group(a, b)`, `parent.add(child)`,
-  `k.grid(nx, ny, dx, dy, make)`.
+  `k.grid(nx, ny, dx, dy, make)`. A child stood with `.on()` keeps its place when it is added; a child placed with
+  `.at()` is read in its parent's space.
 - **Parts may overlap.** Where two parts meet or pass through each other the engine draws the seam, so a spout can
   simply be pushed into the kettle.
 - **Identity and look**: `.name('lid')`, `.hero()`, `.accent()`, `.tone('detail')`, `.dash()`, `.ghost()`,
@@ -139,7 +140,8 @@ The verifier measures; you judge. On every sheet ask:
 1. **Would a stranger name the object** from the thumbnail in two seconds? If not, the silhouette is generic: add
    the parts that make it that thing, exaggerate proportions slightly, drop detail that does not change the outline.
 2. **Is anything floating, sunk or poking through** something else in a way the real thing would not? The verifier
-   cannot see this. `.on()` is exact; hand-typed z values usually are not.
+   cannot see this. `.on()` is exact on a flat top (it stands the part on the top of the other part's box, so off
+   the middle of a dome it floats); hand-typed z values usually are not exact anywhere.
 3. **Is the hero obvious and reachable**, and does its move make sense? Look at the hover, click and demo frames.
 4. **Is it calm?** No hatch of parallel lines, no speckle of tiny parts. In dense areas (keys, vents, windows) use
    fewer, simpler parts: `rim: false`, no fillet, or one stroke instead of a solid.

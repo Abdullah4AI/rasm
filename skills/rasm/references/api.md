@@ -59,7 +59,7 @@ or `.on()` to ground them.
 |---|---|
 | `.at(x, y, z)` | put the part's origin there (in its parent's space) |
 | `.move(dx, dy, dz)` | shift from where it is |
-| `.on(other, dx = 0, dy = 0)` | stand on top of `other`, centred on it, then shifted. Exact: uses real bounds |
+| `.on(other, dx = 0, dy = 0)` | stand on top of `other`: the lowest point of this part on the top of `other`'s box, centred on it, then shifted. It measures the real geometry of `other` itself (not of its children; of a group, everything in it), so it is exact on a flat top. On a dome or a slope the top of the box is the highest point: a part stood off the middle floats, so lower it with `.move(0, 0, -d)` |
 | `.sit(z = 0)` | lift or lower so the lowest point rests at height z |
 | `.rot(rx, ry, rz)` | rest rotation about x, y, z, in degrees, around the pivot |
 | `.scale(s)` or `.scale(sx, sy, sz)` | rest scale, around the pivot |
@@ -73,8 +73,36 @@ scale first, then place.
 
 ### Tree
 
-`k.group(a, b, ...)`, `parent.add(child, ...)`. A child's position is relative to its parent. Rotate or move the
-parent in `update` and the children follow (a lid with a knob; a wheel with spokes).
+`k.group(a, b, ...)`, `parent.add(child, ...)`. Rotate or move the parent in `update` and the children follow (a lid
+with a knob; a wheel with spokes). A child's position is counted from its parent's origin.
+
+To put a child on its parent without typing a height, stand it and add it, in either order:
+
+```js
+const body = k.box(3, 2, 1.4);
+const lid = k.box(3.1, 2.1, 0.3).on(body);
+const knob = k.cylinder(0.2, 0.2).on(lid);   // stood on the lid ...
+lid.add(knob);                               // ... and it stays where it stands when the lid takes it in
+const peg = k.cylinder(0.1, 0.4);
+lid.add(peg);                                // the other order: first a child,
+peg.on(lid, 1, 0);                           // then stood on its parent (which is measured without that child)
+```
+
+What `add()` does with the place of a child depends on how the child got there:
+
+- a child that was **stood** somewhere, with `.on()` or `.sit()` (and perhaps shifted with `.move()`), keeps its place
+  in the world, whatever the parent's position, rotation or scale;
+- a child that was given coordinates with `.at()`, or was never placed, has those coordinates read in the parent's
+  space. That is how a group is built in its own coordinates:
+
+```js
+const head = k.group().at(0, 0.2, 2.6);      // the group's origin
+head.add(k.box(1, 1, 1).at(0, 0.5, 0));      // the box ends at 0, 0.7, 2.6
+```
+
+A hand-typed `.at()` in world coordinates followed by `add()` to a parent that sits somewhere else is the usual
+way a part ends up at twice its height. Use `.on()`, or count from the parent's origin.
+
 `k.grid(nx, ny, dx, dy, (i, j, x, y) => part)` makes a centred grid; each returned part is moved to its cell.
 `k.ringOf(n, (i, angle) => part)` collects parts you place around the vertical axis.
 `part.clone()` copies shape and look (not children) so repeats share geometry.

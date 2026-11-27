@@ -27,6 +27,7 @@ export class Part {
     this.parent = null;
     this.children = [];
     this.pos = [0, 0, 0]; this.rotation = [0, 0, 0]; this.scl = [1, 1, 1]; this.piv = [0, 0, 0];
+    this.stood = false;            // true once on() or sit() has stood the part somewhere in the world (see add())
     this.heroId = null; this.accented = false;
     this.fillMode = opts.stroke ? 'none' : 'auto';
     this.toneForce = opts.tone || null;
@@ -108,7 +109,7 @@ export class Part {
   // ------------------------------------------------------------ build-time: pose
 
   /** Rest position of the part's origin, in its parent's space. Solids stand on their origin. */
-  at(x = 0, y = 0, z = 0) { this.pos = [num(x, '.at() x'), num(y, '.at() y'), num(z, '.at() z')]; return this.sync(); }
+  at(x = 0, y = 0, z = 0) { this.pos = [num(x, '.at() x'), num(y, '.at() y'), num(z, '.at() z')]; this.stood = false; return this.sync(); }
   move(dx = 0, dy = 0, dz = 0) { this.pos = [this.pos[0] + dx, this.pos[1] + dy, this.pos[2] + dz]; return this.sync(); }
   /** Rest rotation in degrees about the x, y and z axes (applied in that order), around the pivot. */
   rot(rx = 0, ry = 0, rz = 0) { this.rotation = [num(rx, '.rot() x'), num(ry, '.rot() y'), num(rz, '.rot() z')]; return this.sync(); }
@@ -119,14 +120,24 @@ export class Part {
   /** Lift or lower the part so its lowest point rests at world height z. */
   sit(z = 0) {
     const b = this.bounds();
+    this.stood = true;
     return this.shiftWorld(0, 0, z - b.min[2]);
   }
 
-  /** Stand this part on top of `other`, centred on it, then shifted by (dx, dy). */
+  /**
+   * Stand this part on top of `other`: its lowest point on the top of `other`'s box, centred on it, then shifted by
+   * (dx, dy). `other` is measured by its own shape, not by what it carries: a second knob on a lid lands on the lid,
+   * not at the height of the first, and a child can be stood on the parent it already belongs to. A group has no
+   * shape of its own, so it is measured by everything in it (except this part).
+   * The top of the box is the highest point of `other`: exact on a flat top, too high off the middle of a dome.
+   */
   on(other, dx = 0, dy = 0) {
-    if (!(other instanceof Part)) throw new Error('rasm: .on() needs another part.');
-    const o = other.bounds();
+    if (!(other instanceof Part)) throw new Error(`rasm: .on() needs the part to stand on, as in knob.on(lid), got ${say(other)}.`);
+    if (other === this) throw new Error(`rasm: .on() cannot stand ${this.label()} on itself. Pass the part it should stand on.`);
+    if (this.holds(other)) throw new Error(`rasm: .on() cannot stand ${this.label()} on ${other.label()}, which is inside it: a parent carries its children along, so it can never come to rest on one. Stand the child on the parent instead: child.on(parent).`);
+    const o = other.bounds({ without: this, own: other.kind !== 'group' });
     const me = this.bounds();
+    this.stood = true;
     return this.shiftWorld(
       (o.min[0] + o.max[0]) / 2 + dx - (me.min[0] + me.max[0]) / 2,
       (o.min[1] + o.max[1]) / 2 + dy - (me.min[1] + me.max[1]) / 2,
@@ -212,13 +223,69 @@ export class Part {
 
   // ------------------------------------------------------------ tree
 
+  /**
+   * Make parts children of this one: they move, turn and fade with it.
+   * A child's coordinates are in its parent's space, so what a child was given with .at() is read from the parent's
+   * origin (that is how a group is built in its own coordinates). A child that was stood somewhere with .on() or
+   * .sit() is a different matter: it has a place in the world, and it keeps it. So both orders work:
+   *   knob.on(lid); lid.add(knob);      and      lid.add(knob); knob.on(lid);
+   */
   add(...kids) {
     for (const k of kids.flat()) {
-      if (!(k instanceof Part)) throw new Error('rasm: add() takes parts.');
+      if (!(k instanceof Part)) throw new Error(`rasm: add() takes parts, got ${say(k)}.`);
+      if (k === this || k.holds(this)) throw new Error(`rasm: add() cannot put ${k.label()} inside ${k === this ? 'itself' : `${this.label()}, which is one of its own children`}.`);
+      if (k.parent === this) continue;
+      const place = k.stood ? k.worldMatrix() : null;
       if (k.parent) { k.parent.children.splice(k.parent.children.indexOf(k), 1); k.node.removeFromParent(); }
       k.parent = this; this.children.push(k); this.body.add(k.node);
+      if (place) k.setWorldMatrix(place);
     }
     return this;
+  }
+
+  /** Is `other` this part's child, grandchild ...? */
+  holds(other) {
+    for (let p = other.parent; p; p = p.parent) if (p === this) return true;
+    return false;
+  }
+
+  /** How the part is named in a message. */
+  label() { return this.id ? `"${this.id}"` : this.kind === 'group' ? 'a group' : 'a part'; }
+
+  /** Where the part's own space sits in the world, at the rest pose. */
+  worldMatrix() {
+    this.fig.root.node.updateWorldMatrix(true, true);
+    return this.body.matrixWorld.clone();
+  }
+
+  /**
+   * Give the part the rest position, rotation and scale (in its parent's space) that put its own space at `world`.
+   * Used when a part that stands somewhere gets a new parent: it must not move.
+   */
+  setWorldMatrix(world) {
+    this.fig.root.node.updateWorldMatrix(true, true);
+    const m = new Matrix4().copy(this.node.parent.matrixWorld).invert().multiply(world).elements;
+    const col = [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]];
+    const len = col.map((c) => Math.hypot(c[0], c[1], c[2]));
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const skew = Math.max(Math.abs(dot(col[0], col[1])) / (len[0] * len[1]), Math.abs(dot(col[1], col[2])) / (len[1] * len[2]), Math.abs(dot(col[0], col[2])) / (len[0] * len[2]));
+    if (!(Math.min(...len) > 0) || !(skew < 1e-6)) throw new Error(`rasm: add() cannot keep ${this.label()} where it stands inside ${this.parent.label()}: that parent is stretched unevenly (scale(sx, sy, sz)) and the part is turned against its axes, so staying put would skew it. Add the part before you scale the parent, or place it with .at() in the parent's own space.`);
+    // a mirror (one negative scale) stays on the axis that already had it, otherwise on x
+    const det = dot(col[0], [col[1][1] * col[2][2] - col[1][2] * col[2][1], col[1][2] * col[2][0] - col[1][0] * col[2][2], col[1][0] * col[2][1] - col[1][1] * col[2][0]]);
+    const sign = this.scl.map((v) => (v < 0 ? -1 : 1));
+    if (sign[0] * sign[1] * sign[2] * det < 0) sign[0] = -sign[0];
+    const scl = len.map((l, i) => l * sign[i]);
+    const r = col.map((c, i) => c.map((v) => v / scl[i]));             // the rotation: r[column][row]
+    // the same angles three.js would give for order XYZ
+    const deg = MathUtils.radToDeg;
+    const ry = Math.asin(Math.max(-1, Math.min(1, r[2][0])));
+    const rot = Math.abs(r[2][0]) < 0.9999999 ? [deg(Math.atan2(-r[2][1], r[2][2])), deg(ry), deg(Math.atan2(-r[1][0], r[0][0]))] : [deg(Math.atan2(r[1][2], r[1][1])), deg(ry), 0];
+    const near = (v, was) => (Math.abs(v - was) < 1e-9 ? was : v);     // no rounding dust on a part that was not turned
+    this.rotation = rot.map((v, i) => near(v, this.rotation[i]));
+    this.scl = scl.map((v, i) => near(v, this.scl[i]));
+    const p = this.piv;
+    this.pos = [0, 1, 2].map((i) => m[12 + i] - p[i] + col[0][i] * p[0] + col[1][i] * p[1] + col[2][i] * p[2]);
+    return this.sync();
   }
 
   /** A copy with the same shape and look (not the children), free to place elsewhere. */
@@ -243,7 +310,7 @@ export class Part {
       p.body.add(p.lines, p.echo);
     }
     p.localPoints = this.localPoints; p.stats = { ...this.stats }; p.zRange = this.zRange; p.rimStart = this.rimStart;
-    p.pos = [...this.pos]; p.rotation = [...this.rotation]; p.scl = [...this.scl]; p.piv = [...this.piv];
+    p.pos = [...this.pos]; p.rotation = [...this.rotation]; p.scl = [...this.scl]; p.piv = [...this.piv]; p.stood = this.stood;
     p.fillMode = this.fillMode; p.toneForce = this.toneForce; p.dashes = this.dashes; p.widthScale = this.widthScale;
     p.patternOpt = this.patternOpt; p.occlude = this.occlude; p.accented = this.accented; p.fadeRadius = this.fadeRadius;
     return p.sync();
@@ -282,28 +349,32 @@ export class Part {
     return this;
   }
 
-  /** World-space bounding box of this part and its children at the current pose. */
-  bounds() {
+  /**
+   * World-space bounding box of this part and its children at the current pose.
+   * `without`: a part (with its children) to leave out. `own`: this part's own shape only, without its children.
+   * An empty group answers with the place of its origin.
+   */
+  bounds({ without = null, own = false } = {}) {
     this.fig.root.node.updateWorldMatrix(true, true);
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     this.eachPoint((x, y, z) => {
       if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
       if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
       if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
-    });
-    if (min[0] === Infinity) return { min: [...this.pos], max: [...this.pos], empty: true };
+    }, { without, own });
+    if (min[0] === Infinity) { v3.set(0, 0, 0).applyMatrix4(this.body.matrixWorld); return { min: [v3.x, v3.y, v3.z], max: [v3.x, v3.y, v3.z], empty: true }; }
     return { min, max };
   }
 
   /** Call fn(x, y, z) with every vertex of this part and its children, in world space. */
-  eachPoint(fn, { skipGuides = false } = {}) {
-    if (skipGuides && this.isGuide) return;
+  eachPoint(fn, { skipGuides = false, without = null, own = false } = {}) {
+    if ((skipGuides && this.isGuide) || this === without) return;
     if (this.localPoints) {
       const m = this.body.matrixWorld;
       const P = this.localPoints;
       for (let i = 0; i < P.length; i += 3) { v3.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(m); fn(v3.x, v3.y, v3.z); }
     }
-    for (const c of this.children) c.eachPoint(fn, { skipGuides });
+    if (!own) for (const c of this.children) c.eachPoint(fn, { skipGuides, without });
   }
 
   get top() { return this.bounds().max[2]; }
