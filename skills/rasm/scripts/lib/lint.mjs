@@ -246,7 +246,7 @@ export function unknownNames(code, text) {
     for (const l of lits) ids.add(l);
   }
   if (!computed && ids.size) {
-    for (const r of text.matchAll(new RegExp(`(?<![.\\w$])${f}\\s*\\.\\s*(hover|press|on|clicks)\\s*\\(\\s*(['"\`])([^'"\`$\\\\]*)\\2\\s*\\)`, 'g'))) {
+    for (const r of text.matchAll(new RegExp(`(?<![.\\w$])${f}\\s*\\.\\s*(hover|press|on|clicks|since)\\s*\\(\\s*(['"\`])([^'"\`$\\\\]*)\\2\\s*\\)`, 'g'))) {
       const id = r[3];
       if (ids.has(id) || seen.has('hero:' + id)) continue;
       seen.add('hero:' + id);
@@ -329,7 +329,7 @@ export function lint(source) {
     add('lint.internals', 'fail', `Reaches behind the kit: ${inner.what}`,
       `${where(inner)}\nA figure uses the kit \`k\` in build(), the frame object \`f\` in update() and the methods of its parts. `
       + 'It must not reach the engine, the Figure object or the page through them: that is also how a figure could change what the verifier measures.',
-      'Remove it. Everything a figure may read is on a part (pos, top, center, size, bounds()) or on `f` (t, s, hover, press, on, clicks, reduced).', { line: inner.line });
+      'Remove it. Everything a figure may read is on a part (pos, top, center, size, bounds()) or on `f` (t, s, hover, press, on, clicks, since, reduced).', { line: inner.line });
   } else add('lint.internals', 'pass', 'Stays within the kit');
 
   const lost = unknownNames(code, text);
@@ -339,7 +339,7 @@ export function lint(source) {
     const all = lost.map((x) => (x.kind === 'hero' ? `hero id "${x.what}"` : `state "${x.what}"`)).join(', ');
     const title = { state: `update() reads a state that nothing sets: "${l.what}"`, hero: `update() asks about a hero that does not exist: "${l.what}"`, unread: `A handler changes a state that nothing reads: "${l.what}"` }[l.kind];
     const why = { state: `No \`states: { ${l.what}: ... }\` entry and no handler sets "${l.what}", so it reads 0 for ever, and whatever depends on it never moves.`,
-      hero: `No part is named or marked .hero("${l.what}"), so f.hover / f.press / f.on / f.clicks for it read 0 for ever, and whatever depends on it never moves.`,
+      hero: `No part is named or marked .hero("${l.what}"), so f.hover / f.press / f.on / f.clicks / f.since for it never change, and whatever depends on it never moves.`,
       unread: `"${l.what}" is not declared in \`states\` and update() never reads it, so the event changes nothing on screen.` }[l.kind];
     add('lint.names', 'fail', title, `${where(at)}\n${why}${l.hint ? ` Did you mean "${l.hint}"?` : ''}${lost.length > 1 ? `\nAll of them: ${all}.` : ''}`,
       l.hint ? `Correct the spelling to "${l.hint}", or declare "${l.what}".` : l.kind === 'state' ? `Declare it in \`states\` and change it in a handler (\`on: { click(id, s) { s.toggle("${l.what}"); } }\`), or use the built-in f.hover(id), f.press(id), f.on(id), f.clicks(id).`

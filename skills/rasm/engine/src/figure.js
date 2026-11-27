@@ -175,6 +175,8 @@ export class Figure {
     this.fillUniforms = sharedFillUniforms();
     this.lineUniforms.uDepth.value = this.pipe.depthRT.depthTexture;
     this.lineUniforms.uDepthExact.value = this.pipe.seams.depthTexture;
+    this.lineUniforms.uDepthSolid.value = this.pipe.depthSolidRT.depthTexture;
+    this.lineUniforms.uIds.value = this.pipe.seams.target.texture;
     this.allParts = []; this.named = new Map(); this.heroes = new Map();
     this.root = null;
     this.root = new Part(this, null);
@@ -404,6 +406,10 @@ export class Figure {
     this.root.eachPoint((x, y, z) => { pts.push(x, y, z); }, { skipGuides: true });
     for (const p of this.def.fit?.include || []) pts.push(p[0], p[1], p[2]);
     this.fitPoints = Float32Array.from(pts);
+    // the dashed footprint is part of the picture too: it may not be cut by the frame
+    const foot = [];
+    if (this.stage.footprint && this.stageOn) this.stage.footprint.eachPoint((x, y, z) => { foot.push(x, y, z); });
+    this.footPoints = Float32Array.from(foot);
     const b = this.measure();
     const saved = this.orbit;
     this.orbit = { ...saved, az: 0, el: 0 };
@@ -413,9 +419,26 @@ export class Figure {
     const pad = this.def.fit?.pad ?? 0.14;
     const aspect = this.pipe.cssW / this.pipe.cssH;
     this.fitTarget = {
-      pad, viewH: Math.max(e.h, e.w / aspect) * (1 + 2 * pad),
+      pad, viewH: Math.max(Math.max(e.h, e.w / aspect) * (1 + 2 * pad), this.footNeed(rest, e, aspect)),
       radius: Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 2.5 + this.extent * 6,
     };
+  }
+
+  /**
+   * The view height that keeps the stage footprint inside the frame with a little air, when the view is centred
+   * on the object (centre e.cx, e.cy). 0 when there is no footprint. The object's own padding usually covers it;
+   * this matters for low, wide objects and for cameras near the ground, where the outline reaches past the object.
+   */
+  footNeed(B, e, aspect) {
+    const P = this.footPoints;
+    if (!P || !P.length) return 0;
+    let hw = 0, hh = 0;
+    for (let i = 0; i < P.length; i += 3) {
+      const px = P[i] * B.right.x + P[i + 1] * B.right.y + P[i + 2] * B.right.z;
+      const py = P[i] * B.up.x + P[i + 1] * B.up.y + P[i + 2] * B.up.z;
+      hw = Math.max(hw, Math.abs(px - e.cx)); hh = Math.max(hh, Math.abs(py - e.cy));
+    }
+    return 2 * Math.max(hh, hw / aspect) * 1.06;
   }
 
   /** Extents of the rest pose as seen along a camera basis: centre (cx, cy) and size (w, h) in the view plane. */
@@ -439,7 +462,7 @@ export class Figure {
     // from the rest angle, so a turned view pulls back just enough (never pushes in) and stays centred.
     const B = this.cameraBasis();
     const e = this.extents(B);
-    const h = Math.max(viewH, Math.max(e.h, e.w / aspect) * (1 + 2 * pad)) / zoom, w = h * aspect;
+    const h = Math.max(viewH, Math.max(e.h, e.w / aspect) * (1 + 2 * pad), this.footNeed(B, e, aspect)) / zoom, w = h * aspect;
     const cam = this.camera;
     cam.left = -w / 2; cam.right = w / 2; cam.top = h / 2; cam.bottom = -h / 2;
     cam.near = 0.01; cam.far = radius * 2;
@@ -565,6 +588,7 @@ export class Figure {
       } else { u.uPattern.value = 0; p.patternSpec = null; }
 
       p.fill.layers.set(p.occlude ? LAYER.fill : LAYER.soft);
+      p.fading = false;                        // layers start again from here; frame() moves a fading part (updateOcclusion)
       if (glow && (look.hero.glow.strength > 0 || look.dots)) { p.fill.layers.enable(LAYER.glow); this.hasGlow = true; }
     }
   }
@@ -790,6 +814,7 @@ export class Figure {
       const ghost = alpha <= 0.002 && base > 0.002 && !!solid && !this.transparent && !p.isGuide;
       p.node.visible = alpha > 0.002 || ghost;
       p.effAlpha = alpha;
+      p.effOcc = solid ? clamp(base) : 0;      // how strongly its faces hide what is behind (see updateOcclusion)
       if (p.lines) {
         for (const m of [p.lines.material, p.echo.material]) {
           const u = m.uniforms;
@@ -818,6 +843,7 @@ export class Figure {
       for (const c of p.children) apply(c, down);
     };
     apply(this.root, { base: 1, alpha: 1, draw: 1, fill: 1, solid: 1, lift: NO_LIFT });
+    this.updateOcclusion();
     this.root.node.updateWorldMatrix(true, true);
     this.updatePatterns(t);
     this.updateFades();
@@ -838,6 +864,27 @@ export class Figure {
     throw new Error(`rasm: f.${call}(${show(id)}): there is no hero ${show(id)}, so it would read 0 for ever.${near ? ` Did you mean "${near}"?` : ''} Heroes of this figure: ${list}.`);
   }
 
+  /**
+   * A part whose author is fading it (alpha between 0 and 1 in update) hides what is behind it only in part: its
+   * faces move to their own layer, the pipeline draws a second depth picture without them, and the line shader
+   * shows lines behind them by the opacity that is left. On every other frame none of this costs anything.
+   */
+  updateOcclusion() {
+    let any = false;
+    for (const p of this.allParts) {
+      if (!p.fill || !p.occlude) continue;
+      const fading = p.effOcc > 0.002 && p.effOcc < 0.998;
+      if (fading !== !!p.fading) {
+        p.fading = fading;
+        p.fill.layers.disable(fading ? LAYER.fill : LAYER.fade);
+        p.fill.layers.enable(fading ? LAYER.fade : LAYER.fill);
+      }
+      if (fading && p.fill.visible && visibleUp(p.node)) any = true;
+    }
+    this.anyFading = any;
+    this.lineUniforms.uFading.value = any ? 1 : 0;
+  }
+
   wipeRange(p, right) {
     let lo = Infinity, hi = -Infinity;
     p.eachPoint((x, y, z) => { const v = x * right.x + y * right.y + z * right.z; if (v < lo) lo = v; if (v > hi) hi = v; });
@@ -848,7 +895,10 @@ export class Figure {
   }
 
   updatePatterns(t) {
-    this.fillUniforms.uTick.value = Math.floor(t * 2.5);
+    // Digits change two or three times a second. One loop holds a whole number of changes and the count starts
+    // again with the loop, so the last frame of a loop is the first one again.
+    const D = this.duration, ticks = Math.max(1, Math.round(D * 2.5));
+    this.fillUniforms.uTick.value = Math.floor(((((t % D) + D) % D) / D) * ticks + 1e-9);
     const rest = this.fitTarget?.viewH || this.viewH;          // the rest framing: pattern sizes do not change while the hand zooms
     // sketch: one noise unit is about 40 CSS px of the rest framing
     this.lineUniforms.uWobble.value = this.pipe.cssH / rest / 40;
@@ -894,8 +944,8 @@ export class Figure {
           zLo = Math.max(zLo, a); zHi = Math.min(zHi, b); walls++;
           return [lo, hi];
         };
-        const neg = ([lo, hi]) => (hi > lo ? [-hi, -lo] : [lo, hi]);     // u runs left to right as you face the wall
-        p.wallSpans = { box: [x0, x1, y0, y1], y: [...span(1, y0), ...neg(span(1, y1))], x: [...span(0, x1), ...neg(span(0, x0))], z: walls ? [zLo, zHi] : null };
+        // the four outer walls in the order the shader reads them: facing -y, +y, +x, -x
+        p.wallSpans = { box: [x0, x1, y0, y1], eps, walls: [[1, y0, span(1, y0)], [1, y1, span(1, y1)], [0, x1, span(0, x1)], [0, x0, span(0, x0)]], z: walls ? [zLo, zHi] : null };
       }
       let band = pat.band;
       u.uEdge.value = 0;
@@ -921,7 +971,22 @@ export class Figure {
         const row = band[1] - band[0];
         u.uBand.value.set(band[0], band[1], row / 1.45, pat.density ?? 1);
       }
-      if (p.wallSpans) { u.uBox.value.set(...p.wallSpans.box); u.uSpanY.value.set(...p.wallSpans.y); u.uSpanX.value.set(...p.wallSpans.x); }
+      if (p.wallSpans) {
+        // A wall carries print only where it can carry it well: the strip the row lies in must be a full rectangle
+        // of the wall (not the cap of a cylinder, a gable, a wall with a window in the row) and long enough for a
+        // run of type, not two or three stray glyphs. Any other outer wall stays clean.
+        const ws = p.wallSpans, tri = p.fill.geometry.attributes.position.array;
+        const [v0, v1] = [u.uBand.value.x, u.uBand.value.y], adv = u.uBand.value.z;
+        const spans = ws.walls.map(([axis, value, [lo, hi]], n) => {
+          if (!(hi > lo)) return [1, -1];                                   // not a flat outer wall: the shader decides per facet
+          const cells = pat.type === 'cells' || (pat.type === 'bits' && axis === 0);
+          const need = pat.type === 'dots' ? 0 : u.uEdge.value > 0 ? 2.5 * adv * 0.9 : cells ? 6 * (v1 - v0) * 0.62 : 6 * adv;
+          const full = wallCover(tri, axis, value, ws.eps, lo, hi, Math.max(v0, ws.z ? ws.z[0] : v0), Math.min(v1, ws.z ? ws.z[1] : v1)) > 0.97;
+          if (!full || hi - lo < need) return [3, -3];                      // known, and not to be printed on
+          return n === 1 || n === 3 ? [-hi, -lo] : [lo, hi];                // u runs left to right as you face the wall
+        });
+        u.uBox.value.set(...ws.box); u.uSpanY.value.set(...spans[0], ...spans[1]); u.uSpanX.value.set(...spans[2], ...spans[3]);
+      }
     }
   }
 
@@ -937,7 +1002,7 @@ export class Figure {
     const look = this.look;
     const ptr = look.dots && this.pointer.inside ? [this.pointer.x * this.pipe.dpr, (this.pipe.cssH - this.pointer.y) * this.pipe.dpr, 70] : null;
     this.pipe.render(this.scene, this.camera, {
-      plate: look.plate, plateAlpha: look.plateAlpha, glow: look.hero.glow, hasGlow: this.hasGlow,
+      plate: look.plate, plateAlpha: look.plateAlpha, glow: look.hero.glow, hasGlow: this.hasGlow, fading: this.anyFading,
       grain: look.grain, grainSeed: this.def.seed ?? 1, vignette: look.vignette, dots: look.dots, pointer: ptr,
     });
     this.frames++;
@@ -1015,6 +1080,7 @@ export class Figure {
     const ray = this.raycaster || (this.raycaster = new Raycaster());
     ray.layers.set(LAYER.fill);
     ray.layers.enable(LAYER.soft);
+    ray.layers.enable(LAYER.fade);
     ray.setFromCamera(new Vector2((x / this.pipe.cssW) * 2 - 1, -((y / this.pipe.cssH) * 2 - 1)), this.camera);
     const meshes = [];
     for (const p of this.allParts) if (p.fill && p.fill.visible && p.effAlpha > 0.5 && visibleUp(p.node)) meshes.push(p.fill);
@@ -1055,7 +1121,7 @@ export class Figure {
     if (style !== undefined) { if (typeof style === 'string' && !STYLE_NAMES.includes(style)) throw new Error(`rasm: there is no style "${style}". Styles: ${STYLE_NAMES.join(', ')}.`); this.styleName = style; }
     if (theme !== undefined) this.themePref = theme;
     if (accent !== undefined) { hex(accent); this.accentHex = accent; }
-    if (stage !== undefined) this.stageOn = !!stage;
+    if (stage !== undefined && !!stage !== this.stageOn) { this.stageOn = !!stage; this.fitTarget = null; }   // the footprint is part of the frame
     if (transparent !== undefined) this.transparent = !!transparent;
     if (demo !== undefined) { this.demoOn = !!demo; this.loadDemo(); }
     for (const p of this.allParts) p.patternDone = null;
@@ -1128,6 +1194,31 @@ export class Figure {
 }
 
 const round = (v, d = 2) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v);
+/** The share of the strip u0..u1 by v0..v1 of an outer wall (the plane `axis` = `value`) that the wall's own faces cover. */
+function wallCover(P, axis, value, eps, u0, u1, v0, v1) {
+  if (!(u1 > u0) || !(v1 > v0)) return 0;
+  const o = 1 - axis;
+  // the part of a polygon on one side of a height: sign * (v - at) >= 0
+  const cut = (poly, at, sign) => {
+    const out = [];
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k], b = poly[(k + 1) % poly.length], da = sign * (a[1] - at), db = sign * (b[1] - at);
+      if (da >= 0) out.push(a);
+      if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  };
+  let area = 0;
+  for (let i = 0; i + 8 < P.length; i += 9) {
+    if (Math.abs(P[i + axis] - value) > eps || Math.abs(P[i + 3 + axis] - value) > eps || Math.abs(P[i + 6 + axis] - value) > eps) continue;
+    const poly = cut(cut([[P[i + o], P[i + 2]], [P[i + 3 + o], P[i + 5]], [P[i + 6 + o], P[i + 8]]], v0, 1), v1, -1);
+    let a = 0;
+    for (let k = 0; k < poly.length; k++) { const c = poly[k], d = poly[(k + 1) % poly.length]; a += c[0] * d[1] - d[0] * c[1]; }
+    area += Math.abs(a) / 2;
+  }
+  return area / ((u1 - u0) * (v1 - v0));
+}
+
 function visibleUp(node) { for (let n = node; n; n = n.parent) if (!n.visible) return false; return true; }
 function niceStep(x) {
   const p = Math.pow(10, Math.floor(Math.log10(Math.max(x, 1e-9))));

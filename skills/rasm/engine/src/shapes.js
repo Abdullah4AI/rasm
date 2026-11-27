@@ -33,6 +33,22 @@ export const whole = (v, what, min) => {
   return Math.round(v);
 };
 
+/**
+ * Check an options argument: missing is {}, anything else must be a plain object whose keys are all in `allowed`.
+ * A number or a string where the options go (a slip such as sphere(1, 8)) and a misspelt name both throw, naming
+ * what is accepted. `who` is how the maker is called in the message ("k.box", "sphere").
+ */
+export function options(o, who, allowed) {
+  if (o === undefined || o === null) return {};
+  const list = allowed.length ? ` Options: ${allowed.join(', ')}.` : ' It takes no options.';
+  if (typeof o !== 'object' || Array.isArray(o) || Object.getPrototypeOf(o) !== Object.prototype && Object.getPrototypeOf(o) !== null) {
+    const eg = allowed.length ? ` such as { ${allowed[0]}: ${typeof o === 'number' ? o : '...'} }` : '';
+    throw new Error(`rasm: ${who} takes its options as an object${eg}, got ${show(o)}.${list}`);
+  }
+  for (const key of Object.keys(o)) if (!allowed.includes(key)) throw new Error(`rasm: ${who} has no option \`${key}\`.${list}`);
+  return o;
+}
+
 export function signedArea(pts) {
   let a = 0;
   for (let i = 0, n = pts.length; i < n; i++) {
@@ -48,7 +64,7 @@ export function cleanLoop(pts, eps = 1e-9) {
   const out = [];
   for (const p of pts) {
     if (!Array.isArray(p) || p.length < 2) throw new Error(`rasm: a shape point must be [x, y], got ${show(p)}.`);
-    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new Error(`rasm: a shape point is not a finite number: [${p}]`);
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new Error(`rasm: a shape point must be two finite numbers [x, y], got [${p.slice(0, 2).map((v) => (typeof v === 'string' ? JSON.stringify(v) : String(v))).join(', ')}].`);
     const last = out[out.length - 1];
     if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > eps) out.push([p[0], p[1]]);
   }
@@ -93,12 +109,18 @@ export class Shape2 {
   /** Grow (d > 0) or shrink (d < 0) the outline. Holes move the opposite way. Meant for small d on tidy shapes. */
   offset(d) {
     finite(d, 'offset distance');
-    const move = (loop, what) => {
+    const loops = this.loops;
+    const move = (loop, li) => {
+      const what = li === 0 ? 'the outline' : 'a hole';
       const { points, limit } = insetLoopMerging(loop, -d);
       if (limit !== null) throw new Error(`rasm: offset(${d}) is more than ${what} can take: it closes up at about ${Math.round(Math.abs(limit) * 1000) / 1000}. Use a smaller offset.`);
+      // a neck, a wall or a gap narrower than twice the offset folds the new outline over itself
+      if (!insetKeepsClear(loops, li, points, -d)) throw new Error(`rasm: offset(${d}) is more than this shape can take: somewhere ${d < 0 ? 'it is' : 'a gap in it is'} narrower than ${Math.round(Math.abs(2 * d) * 1000) / 1000}, so ${what} would fold over itself or run into another edge. Use a smaller offset.`);
       return points;
     };
-    return new Shape2(move(this.outer, 'the outline'), this.holes.map((h) => move(h, 'a hole')));
+    const moved = loops.map(move);
+    if (findCrossing(moved)) throw new Error(`rasm: offset(${d}) is more than this shape can take: the moved outline and holes would cross. Use a smaller offset.`);
+    return new Shape2(moved[0], moved.slice(1));
   }
 
   /** Fillet every corner of the outline and of the holes with radius r (clamped where an edge is too short). */
@@ -230,17 +252,104 @@ export function insetLoopMerging(pts, d) {
   return { points, limit };
 }
 
+/**
+ * Segments put into a square grid, so the ones within `reach` of a point are found without testing them all.
+ * `segs` is a list of [a, b]; near(p) returns the indices of the segments whose box, grown by reach, holds p.
+ */
+function segmentGrid(segs, reach) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [a, b] of segs) for (const p of [a, b]) { if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0]; if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1]; }
+  const w = maxX - minX, h = maxY - minY;
+  // about one segment per cell, never cells smaller than the reach (a segment then covers few of them)
+  const cell = Math.max(reach, Math.sqrt((w * h) / Math.max(1, segs.length)), 1e-6 * Math.hypot(w, h), 1e-300);
+  const nx = Math.floor((w + 2 * reach) / cell) + 1, ny = Math.floor((h + 2 * reach) / cell) + 1;
+  const ox = minX - reach, oy = minY - reach;
+  const cells = new Map();
+  segs.forEach(([a, b], s) => {
+    const x0 = Math.max(0, Math.floor((Math.min(a[0], b[0]) - reach - ox) / cell)), x1 = Math.min(nx - 1, Math.floor((Math.max(a[0], b[0]) + reach - ox) / cell));
+    const y0 = Math.max(0, Math.floor((Math.min(a[1], b[1]) - reach - oy) / cell)), y1 = Math.min(ny - 1, Math.floor((Math.max(a[1], b[1]) + reach - oy) / cell));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const k = y * nx + x, list = cells.get(k);
+      if (list) list.push(s); else cells.set(k, [s]);
+    }
+  });
+  const none = [];
+  return (p) => {
+    const x = Math.floor((p[0] - ox) / cell), y = Math.floor((p[1] - oy) / cell);
+    if (x < 0 || y < 0 || x >= nx || y >= ny) return none;
+    return cells.get(y * nx + x) || none;
+  };
+}
+
+/**
+ * Is `points` a sound inset of loop `li` of `loops` by d (as insetLoopMerging returns it, one point per point of
+ * the loop)? A true offset keeps its distance: every point of it stays more than |d| from every edge of the
+ * outline and the holes, apart from the edges it came from. Where the material is too narrow for d (a neck, a
+ * wall, a gap between holes) the inset folds over itself, often along edges that only touch, and this says no.
+ * Two segments that do not cross are closest at an end of one of them, so ring points are tested against the
+ * original edges and original points against the ring's edges; crossings are left to findCrossing.
+ * `margin` (default 0) asks for that much more room.
+ */
+export function insetKeepsClear(loops, li, points, d, margin = 0) {
+  const loop = loops[li], m = points.length;
+  if (m !== loop.length || d === 0) return true;
+  // strictly more than |d|: at exactly |d| two parts of the ring touch. `margin` keeps them that much further
+  // apart, for a mesh that welds points closer than that.
+  const need = Math.abs(d) * (1 + 1e-7) + margin;
+  const tiny = 1e-9 * (1 + loopLength(loop));
+  const at = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tiny;
+  // points that merged on the way in sit together as a run: back[i] steps before point i and fwd[i] after it
+  const back = new Int32Array(m), fwd = new Int32Array(m);
+  for (let i = 0; i < m; i++) {
+    let b = 0, f = 0;
+    while (b < m - 1 && at(points[(i - b - 1 + m) % m], points[i])) b++;
+    while (f < m - 1 - b && at(points[(i + f + 1) % m], points[i])) f++;
+    back[i] = b; fwd[i] = f;
+  }
+  // is edge j of this loop one that point i came from (its own two, or those of the points merged with it)?
+  const own = (i, j) => { const k = (((j - i) % m) + m) % m; return k <= fwd[i] || k >= m - 1 - back[i]; };
+  const orig = [];                              // every edge of every loop: [a, b, loop, index]
+  loops.forEach((l, L) => l.forEach((p, j) => orig.push([p, l[(j + 1) % l.length], L, j])));
+  const nearOrig = segmentGrid(orig, need);
+  for (let i = 0; i < m; i++) {
+    for (const s of nearOrig(points[i])) {
+      const [a, b, L, j] = orig[s];
+      if (L === li && own(i, j)) continue;
+      if (pointSegment(points[i], a, b) < need) return false;
+    }
+  }
+  const ring = points.map((p, j) => [p, points[(j + 1) % m]]);
+  const nearRing = segmentGrid(ring, need);
+  for (let L = 0; L < loops.length; L++) {
+    for (let i = 0; i < loops[L].length; i++) {
+      const p = loops[L][i];
+      for (const j of nearRing(p)) {
+        if (L === li && own(i, j)) continue;
+        if (pointSegment(p, ring[j][0], ring[j][1]) < need) return false;
+      }
+    }
+  }
+  // and the ring must still lie in the material: inside the outline (or outside a hole) for an inward move
+  const pts = points.filter((p, i) => i === 0 || !at(p, points[i - 1]));
+  if (pts.length < 3) return false;
+  // a loop that shrinks evenly (a star, a needle) can pass through a point and come out turned inside out
+  if (!(signedArea(pts) * signedArea(loop) > 0)) return false;
+  const inside = pointInLoop(pts[0], loop);
+  return li === 0 ? inside === d > 0 : inside === d < 0;
+}
+
 const cross2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 
 /**
  * Look for two edges that cross, in one loop or between loops. Returns null when the loops are sound, or
  * { loopA, loopB, at: [x, y] } for the first crossing found. Edges that only touch at a shared corner do not count.
+ * `open` reads the loops as open lines: no edge from the last point back to the first.
  */
-export function findCrossing(loops) {
+export function findCrossing(loops, open = false) {
   const edges = [];
   loops.forEach((loop, li) => {
     const n = loop.length;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < (open ? n - 1 : n); i++) {
       const a = loop[i], b = loop[(i + 1) % n];
       edges.push({ a, b, li, i, n, minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]), minY: Math.min(a[1], b[1]), maxY: Math.max(a[1], b[1]) });
     }
@@ -262,11 +371,75 @@ export function findCrossing(loops) {
   return null;
 }
 
+/** Distance from the point p to the segment a-b. */
+export function pointSegment(p, a, b) {
+  const vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t);
+}
+
+/**
+ * How close two points of these loops must be to count as one place: a billionth of the size of the loops,
+ * and never less than the rounding of their coordinates (which matters for a shape far from the origin).
+ */
+export function touchTol(loops) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, far = 0;
+  for (const l of loops) for (const [x, y] of l) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+    far = Math.max(far, Math.abs(x), Math.abs(y));
+  }
+  if (minX === Infinity) return 0;
+  return 1e-9 * Math.hypot(maxX - minX, maxY - minY) + 2e-15 * far;
+}
+
+/** A loop without the points that lie within eps of the one kept before them (or of the first, at the end). */
+function thinned(loop, eps) {
+  const out = [];
+  for (const p of loop) { const last = out[out.length - 1]; if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > eps) out.push(p); }
+  while (out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) <= eps) out.pop();
+  return out;
+}
+
+/**
+ * Look for a place where loops touch without crossing: a corner that lies on an edge it is not an end of.
+ * That covers a corner on another corner, two edges that run along each other, and an outline that doubles back
+ * along itself. `eps` is how near counts as touching. Returns null, or { loopA, loopB, at: [x, y] } for the first
+ * touch found (the corner of loop B that lies on loop A). findCrossing() finds the edges that cross.
+ * `open` reads the loops as open lines; `skip(point)` true lets a touch at that point pass.
+ */
+export function findTouch(loops, eps = touchTol(loops), { open = false, skip = null } = {}) {
+  const edges = [];
+  loops.forEach((raw, li) => {
+    // points nearer than eps are one point here, so a run of very short edges is not taken for a fold
+    const loop = open ? raw.filter((p, i) => i === 0 || Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]) > eps) : thinned(raw, eps), n = loop.length;
+    if (n < (open ? 2 : 3)) return;
+    for (let i = 0; i < (open ? n - 1 : n); i++) {
+      const j = (i + 1) % n, a = loop[i], b = loop[j];
+      edges.push({ a, b, li, i, j, minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]), minY: Math.min(a[1], b[1]), maxY: Math.max(a[1], b[1]) });
+    }
+  });
+  edges.sort((p, q) => p.minX - q.minX);
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    for (let j = i + 1; j < edges.length && edges[j].minX <= e.maxX + eps; j++) {
+      const f = edges[j];
+      if (f.minY > e.maxY + eps || f.maxY < e.minY - eps) continue;
+      const same = e.li === f.li;
+      // each end of one edge against the other edge, except an end the two edges share
+      for (const [p, pi, g, h] of [[f.a, f.i, e, f], [f.b, f.j, e, f], [e.a, e.i, f, e], [e.b, e.j, f, e]]) {
+        if (same && (pi === g.i || pi === g.j)) continue;
+        if (pointSegment(p, g.a, g.b) <= eps && !(skip && skip(p))) return { loopA: g.li, loopB: h.li, at: [p[0], p[1]] };
+      }
+    }
+  }
+  return null;
+}
+
 const checked = new WeakSet();
 
 /**
- * Throw a helpful error if a shape cannot be filled: its outline crosses itself, a hole crosses the outline or
- * another hole, or a hole lies outside the outline. Solids call this once per shape.
+ * Throw a helpful error if a shape cannot be filled: its outline crosses or touches itself, a hole crosses or
+ * touches the outline or another hole, or a hole lies outside the outline. Solids call this once per shape.
  */
 export function checkShape(shape, who = 'this solid') {
   if (checked.has(shape)) return shape;
@@ -277,6 +450,16 @@ export function checkShape(shape, who = 'this solid') {
     if (hit.loopA === 0 || hit.loopB === 0) throw new Error(`rasm: ${who} cannot be built because a hole crosses the outline of its shape near ${at(hit.at)}. Move the hole inside the outline or make it smaller.`);
     if (hit.loopA === hit.loopB) throw new Error(`rasm: ${who} cannot be built because the outline of a hole crosses itself near ${at(hit.at)}.`);
     throw new Error(`rasm: ${who} cannot be built because two holes of its shape overlap near ${at(hit.at)}. Move them apart or join them into one hole.`);
+  }
+  // Loops that only touch (a hole flush with the edge, two holes that kiss, a corner resting on another edge) leave
+  // no material between them there: the walls would share an edge or a corner and the solid would not close.
+  const touch = findTouch(shape.loops);
+  if (touch) {
+    const { loopA, loopB } = touch;
+    if (loopA === 0 && loopB === 0) throw new Error(`rasm: ${who} cannot be built because the outline of its shape touches itself near ${at(touch.at)}: a corner lies on another edge, or the outline runs back along itself. Move that corner clear of the edge, or build the two sides as separate shapes.`);
+    if (loopA === 0 || loopB === 0) throw new Error(`rasm: ${who} cannot be built because a hole touches the outline of its shape near ${at(touch.at)}. A hole needs material all round it: move it inside, or, to cut a notch out of the edge, put the notch in the outline itself (k.poly).`);
+    if (loopA === loopB) throw new Error(`rasm: ${who} cannot be built because the outline of a hole touches itself near ${at(touch.at)}: a corner lies on another edge, or the hole runs back along itself.`);
+    throw new Error(`rasm: ${who} cannot be built because two holes of its shape touch near ${at(touch.at)} (or the same hole is there twice). Move them apart, or make them one hole.`);
   }
   shape.holes.forEach((h, i) => {
     if (!pointInLoop(h[0], shape.outer)) throw new Error(`rasm: ${who} cannot be built because a hole of its shape lies outside the outline (near ${at(h[0])}). Check the x and y passed to hole().`);
@@ -300,7 +483,7 @@ export function rrect(w, h, r = 0, seg = 8) {
   positive(w, 'rrect width'); positive(h, 'rrect height'); seg = whole(seg, 'rrect seg', 1);
   if (Array.isArray(r) && r.length !== 4) throw new Error(`rasm: rrect radius must be one number or four [bottom-left, bottom-right, top-right, top-left], got ${show(r)}.`);
   const max = Math.min(w, h) / 2;
-  const rs = (Array.isArray(r) ? r : [r, r, r, r]).map((v) => Math.max(0, Math.min(finite(v, 'rrect radius'), max)));
+  const rs = (Array.isArray(r) ? r : [r, r, r, r]).map((v) => Math.min(notNegative(v, 'rrect radius'), max));
   const corners = [
     [-w / 2 + rs[0], -h / 2 + rs[0], rs[0], 180],
     [w / 2 - rs[1], -h / 2 + rs[1], rs[1], 270],
@@ -395,7 +578,8 @@ export function gear(teeth, r, depth = r * 0.18) {
  * Any polygon from points. `round` fillets every corner with that radius, or pass an array with one radius per
  * point (in the order the points are given).
  */
-export function poly(points, { round = 0, seg = 6 } = {}) {
+export function poly(points, o) {
+  const { round = 0, seg = 6 } = options(o, 'poly', ['round', 'seg']);
   if (!Array.isArray(points)) throw new Error(`rasm: poly() needs a list of points [[x, y], ...], got ${show(points)}.`);
   if (!round || (Array.isArray(round) && round.every((r) => !r))) return new Shape2(points);
   return new Shape2(roundCorners(points, round, seg));
@@ -455,7 +639,8 @@ export function roundCorners(points, round, seg = 6) {
  * A smooth closed outline through points (a centripetal Catmull-Rom spline): guitar bodies, leaves, pebbles.
  * `seg` is the number of pieces between two points.
  */
-export function spline(points, { seg = 8 } = {}) {
+export function spline(points, o) {
+  let { seg = 8 } = options(o, 'spline', ['seg']);
   seg = whole(seg, 'spline seg', 1);
   const P = cleanLoop(points);
   const n = P.length;
@@ -551,7 +736,8 @@ const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
  * compact spellings minifiers write ("M.5.5l1-1", arc flags run together).
  * @returns {number[][][]} one array of [x, y] per subpath; each array has a `closed` property (true after Z).
  */
-export function parsePath(d, { curveSeg = 14 } = {}) {
+export function parsePath(d, o) {
+  let { curveSeg = 14 } = options(o, 'parsePath', ['curveSeg']);
   if (typeof d !== 'string') throw new Error(`rasm: SVG path data must be a string such as "M0 0 L10 0 L10 10 Z", got ${show(d)}.`);
   curveSeg = whole(curveSeg, 'curveSeg', 1);
   const n = d.length;
@@ -695,7 +881,12 @@ function nestedShapes(d, curveSeg, flipY) {
  * are ignored (use paths() to get them all). SVG's y axis points down, so the result is flipped upright unless
  * `flipY: false`. `size` scales the shape so its larger side is that long; `center` (default true) centres it.
  */
-export function path(d, { curveSeg = 14, flipY = true, center = true, size = 0 } = {}) {
+const PATH_OPTIONS = ['size', 'curveSeg', 'flipY', 'center'];
+const pathSize = (size, who) => (size === undefined || size === 0 ? 0 : positive(size, `${who} size`));
+
+export function path(d, o) {
+  const { curveSeg = 14, flipY = true, center = true } = options(o, 'path', PATH_OPTIONS);
+  const size = pathSize(o?.size, 'path');
   let shape = nestedShapes(d, curveSeg, flipY)[0];
   if (center) shape = shape.center();
   if (size > 0) { const b = shape.bounds(); shape = shape.scale(size / Math.max(b.w, b.h)); }
@@ -706,7 +897,9 @@ export function path(d, { curveSeg = 14, flipY = true, center = true, size = 0 }
  * Every separate outline in SVG path data as its own shape (the dot and the stem of an "i", the rings of a
  * target), largest first. They are centred and scaled together, so they keep their places relative to each other.
  */
-export function paths(d, { curveSeg = 14, flipY = true, center = true, size = 0 } = {}) {
+export function paths(d, o) {
+  const { curveSeg = 14, flipY = true, center = true } = options(o, 'paths', PATH_OPTIONS);
+  const size = pathSize(o?.size, 'paths');
   let shapes = nestedShapes(d, curveSeg, flipY);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const s of shapes) { const b = s.bounds(); minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY); }

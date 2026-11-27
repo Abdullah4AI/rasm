@@ -16,7 +16,7 @@ void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 
 `;
 const ID_FRAG = /* glsl */ `
 precision highp float;
-uniform vec4 uId;       // r, g: the part's number in two bytes; b: its opacity; a: 1
+uniform vec4 uId;       // r, g: the part's number in two bytes; b: its opacity; a: 0.5 + half of how strongly it hides (0 = background)
 void main() { gl_FragColor = uId; }
 `;
 
@@ -36,7 +36,7 @@ bool same(vec4 a, vec4 b) { return abs(a.r - b.r) + abs(a.g - b.g) < 0.5 / 255.0
 // Is there a seam between pixel p and its neighbour p + d? Returns the opacity to draw it with, or 0.
 float seam(vec2 p, vec2 d) {
   vec4 a = idAt(p), b = idAt(p + d);
-  if (a.a < 0.5 || b.a < 0.5 || same(a, b)) return 0.0;        // background, or the same part
+  if (a.a < 0.25 || b.a < 0.25 || same(a, b)) return 0.0;      // background (alpha 0; a part is 0.5 or more), or the same part
   vec4 a2 = idAt(p - d), b2 = idAt(p + 2.0 * d);
   if (!same(a, a2) || !same(b, b2)) return 0.0;               // too thin to know the slope: stay silent
   float da = depthAt(p), db = depthAt(p + d);
@@ -133,13 +133,16 @@ export class SeamPass {
 
   /**
    * Give a fill mesh its number. Call once per part. `opacity` is read each frame through the getter.
+   * The alpha channel carries how strongly the part hides what is behind it (1 unless its author is fading it),
+   * read from the part itself: lines behind a fading part are drawn through it by that much (lines.js).
    * @param {Mesh} mesh  @param {number} id  1..65535  @param {() => number} opacity
    */
   static tag(mesh, id, opacity) {
     const r = (id & 255) / 255, g = ((id >> 8) & 255) / 255;
     mesh.onBeforeRender = (renderer, scene, camera, geometry, material) => {
       if (!material.isSeamId) return;
-      material.uniforms.uId.value.set(r, g, opacity(), 1);
+      const occ = mesh.userData.part?.effOcc ?? 1;
+      material.uniforms.uId.value.set(r, g, opacity(), 0.5 + 0.5 * Math.min(1, Math.max(0, occ)));
       material.uniformsNeedUpdate = true;
     };
   }
@@ -148,8 +151,9 @@ export class SeamPass {
   get depthTexture() { return this.target.depthTexture; }
 
   /** Pass 1: which part is visible at each pixel, and how deep. Always run; other passes read its depth. */
-  renderIds(gl, scene, camera, fillLayer) {
-    camera.layers.set(fillLayer);
+  renderIds(gl, scene, camera, layers) {
+    camera.layers.set(layers[0]);
+    for (const l of layers.slice(1)) camera.layers.enable(l);
     scene.overrideMaterial = this.idMaterial;
     gl.setRenderTarget(this.target);
     gl.setClearColor(0x000000, 0);

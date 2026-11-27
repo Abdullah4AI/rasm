@@ -1,0 +1,17 @@
+{
+  "figure": "dallah",
+  "source": "sha256:1415fcf82c3100c6d91391cb6b92934731f6b319504bdec283bf8900c114588f",
+  "verifier": "0.2.0",
+  "engine": "0.1.0",
+  "when": "2026-11-27T22:16:48.756Z",
+  "result": "pass",
+  "counts": {
+    "pass": 39,
+    "warn": 0,
+    "fail": 0,
+    "skip": 0
+  },
+  "failed": [],
+  "warned": [],
+  "skipped": []
+}

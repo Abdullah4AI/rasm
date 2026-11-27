@@ -149,13 +149,23 @@ Pick one in the figure (`style: 'bits'`), on a page (`?style=bits&theme=dark`), 
 
 ## Gallery
 
-Each folder in [`examples/`](examples) is a complete figure that passes `rasm verify`.
+Each folder in [`examples/`](examples) is a complete figure that passes `rasm verify`. Six of the seven were
+drawn in trials by agents that had only this skill: `SKILL.md`, its references and the command line.
 
-| Example | What it is |
-| --- | --- |
-| [`retro-terminal`](examples/retro-terminal/figure.js) | A boxy monitor on a stand and a small keyboard. The hero is the Enter key: each press types one more line on the screen. |
+![Seven figures drawn with Rasm: a retro terminal, an Arabic coffee pot, an excavator, a rocket, a bicycle, a van and a date palm](docs/gallery.png)
 
-See one live: `node skills/rasm/scripts/rasm.mjs serve examples/retro-terminal`.
+| Example | Style | What it is |
+| --- | --- | --- |
+| [`retro-terminal`](examples/retro-terminal/figure.js) | `bits` | A boxy monitor on a stand and a small keyboard. The hero is the Enter key: each press types one more line on the screen. |
+| [`dallah`](examples/dallah/figure.js) | `spot` | An Arabic coffee pot. Click the lid: it swings open on its hinge, the coffee shows and steam rises. |
+| [`excavator`](examples/excavator/figure.js) | `spot` | A tracked excavator. Click the arm and it runs one dig: the boom lowers, the stick pulls in, the bucket curls. |
+| [`rocket-launch`](examples/rocket-launch/figure.js) | `bits` | A rocket on its pad. Click it: the service arm lets go, it lifts off, climbs, comes back and lands. |
+| [`bicycle`](examples/bicycle/figure.js) | `ink` | Pure line art for an empty state. Click a wheel: the pedals go round once, the wheels twice, and it coasts to a stop. |
+| [`delivery-van`](examples/delivery-van/figure.js) | custom | A still icon (`hero: false`) in a two-tone style of its own, built on `duo` with a brand blue. |
+| [`date-palm`](examples/date-palm/figure.js) | `sketch` | Pencil. A bunch of dates swings when touched and drops a date when clicked. |
+
+See one live with `node skills/rasm/scripts/rasm.mjs serve examples/dallah`, or all of them on one page with
+the style, theme and accent switches: `node skills/rasm/scripts/rasm.mjs serve .` and open `/gallery/`.
 
 ## Commands
 
@@ -195,6 +205,31 @@ mount(document.getElementById('figure'), figure);
 
 The element fires `rasm:hover`, `rasm:click` and `rasm:leave` events with the hero's id in `event.detail.id`.
 Pages must be served over http (modules do not load from `file://`).
+
+## How it was tested
+
+The skill was built the way it asks agents to work: nothing is called done until it has been run and looked at.
+
+- **The verifier has an exam of its own.** [`test/verifier`](test/verifier) holds 50 figures with one seeded
+  defect each (a part off the frame, a hero that cannot be reached, a demo that does nothing ...) and 9 sound
+  ones, with an answer key. The verifier catches 48 of the 50 and fails none of the sound ones. The two it
+  misses are a floating part and a hero that does the wrong thing convincingly: things only a look at the
+  sheet can tell, which is why looking is a step of the skill.
+- **Three adversarial reviews.** Separate agents were asked to break the renderer, the geometry kernel and the
+  authoring API. Most of their 51 findings became fixes, each pinned by a test that fails on the code before
+  the fix ([`test/render`](test/render), [`test/geometry`](test/geometry), [`test/api`](test/api)); what was
+  left is in the limits below.
+- **Six trials with fresh agents.** Each got one request ("a dallah for a cafe page", "an excavator", "a
+  bicycle for an empty state" ...) and only the skill folder. Five delivered a figure that passed the full
+  verifier; the sixth was cut short and its figure was finished by hand. Their figures are the gallery above,
+  and the friction they reported went back into the engine and the documents.
+- **Blind naming.** For four of the figures, helpers that knew nothing of the request were shown a small plain
+  still and asked "what object is this?". All fourteen answers named the object (six for the coffee pot, six
+  for the bicycle, one each for the rocket and the excavator).
+- **Every example in the documents runs.** The test suite extracts each complete figure from `SKILL.md`, the
+  references and this file, and runs it in a real browser.
+
+What has not been tested is listed under the limits below.
 
 ## Limits, honestly
 

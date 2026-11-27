@@ -1,6 +1,7 @@
 # Shapes and solids
 
-Which maker to reach for inside `build(k)`. Every code line on this page is run by `test/geometry/docs.test.mjs`.
+Which maker to reach for inside `build(k)`. Every code line on this page is run by the project's test suite, so
+what it shows is what the engine does.
 
 Conventions: z is up, the ground is z = 0, the front of the scene is -y, the right is +x. Angles are in degrees.
 Sizes are in scene units; a figure a few units across frames well. A maker returns one of three things:
@@ -49,7 +50,7 @@ A shape never changes; each method returns a new one:
 | `.hole(shape, x, y)` | cuts `shape` out, with its origin at (x, y) |
 | `.translate(x, y)` `.rotate(deg)` `.scale(sx, sy)` `.mirror()` `.center()` | moves it; `rotate` is counter-clockwise; `mirror` flips left to right |
 | `.round(r, seg)` | fillets every corner, of holes too |
-| `.offset(d)` | grows (`d > 0`) or shrinks the outline; holes go the other way |
+| `.offset(d)` | grows (`d > 0`) or shrinks the outline; holes go the other way. Refused where a neck, wall or gap is narrower than `2 * d` |
 | `.bounds()` `.area` `.perimeter` `.outer` `.holes` | measurements and the raw point lists |
 
 ```js
@@ -68,7 +69,7 @@ Unless noted, a solid stands on z = 0 centred in x and y, so `.at(x, y, 0)` puts
 | --- | --- | --- |
 | `k.box(w, d, h, o)` | box: w along x, d along y, h up | `r` plan corner radius; `round` top fillet; `roundBottom`; `taper`; `seg` fillet steps (4) |
 | `k.rbox(w, d, h, r, o)` | box with every edge and corner rounded | `seg` 6 steps per quarter; `rims` `'all'`, `'top'` or `false`: outlines of the flat faces |
-| `k.prism(shape, h, o)` | a shape extruded upward | `round`, `roundBottom`, `taper` (inward at the top; negative flares), `seg` 4 (1 = flat bevel), `rim`, `axis` |
+| `k.prism(shape, h, o)` | a shape extruded upward | `round`, `roundBottom`, `taper` (inward at the top; negative flares), `seg` 4 (1 = flat bevel), `rim` (`false` drops the line where a `round` top meets the flat face), `axis` |
 | `k.cylinder(r, h, o)` | cylinder | `seg` 48 sides; `round`, `roundBottom`, `taper`; `roundSeg` fillet steps; `axis` |
 | `k.cone(r, h, o)` | cone; cut cone with `r2` | `r2` 0; `seg` 48; `axis` |
 | `k.pyramid(sides, r, h, o)` | pyramid with flat faces | a corner of the base lies on +x; `r2`; `axis` |
@@ -79,7 +80,7 @@ Unless noted, a solid stands on z = 0 centred in x and y, so `.at(x, y, 0)` puts
 | `k.wedge(w, d, h)` | ramp rising toward the back (+y) | |
 | `k.lathe(profile, o)` | `[[radius, z], ...]` revolved about the vertical axis | `seg` 48; `cap` true; `closed` (ring section); `angle` 360; `axis`. z values are kept: not moved to the ground |
 | `k.loft(sections, o)` | a skin through `[{ shape, z, scale, rotate, at }, ...]` | `smooth` false; `steps`; `cap` true; `axis`. z values are kept |
-| `k.tube(points, r, o)` | round tube along a path | absolute coordinates; `seg` 16 sides; `smooth` true; `closed`; `scale`; `twist`; `cap` |
+| `k.tube(points, r, o)` | round tube along a path | absolute coordinates; `seg` 16 sides; `smooth` true; `closed`; `scale`; `twist`; `cap` true (flat), false (open) or `'round'` |
 | `k.sweep(shape, points, o)` | any cross-section along a path | as `tube`, plus `up`. The shape's y axis is up |
 | `k.surface(fn, nu, nv, o)` | `fn(u, v) => [x, y, z]` for u, v in 0..1 | absolute coordinates; 24 x 24 steps; `closedU`, `closedV`, `thickness`, `base`, `flip` |
 | `k.polyhedron(vertices, faces, o)` | corner points and faces as lists of corner numbers | absolute coordinates; faces may be listed either way round; `crease` 8 |
@@ -89,7 +90,13 @@ Unless noted, a solid stands on z = 0 centred in x and y, so `.at(x, y, 0)` puts
 `axis: 'x'` or `axis: 'y'` lays a solid on its side, centred on its origin: its top then faces right (+x) or the
 front (-y). Use `.sit()` afterwards to rest it on the ground. Every solid also takes `crease` (degrees, default 32;
 8 for `k.polyhedron` and `k.hull`, so every facet shows): edges sharper than this are drawn as lines, gentler ones
-only where they form the silhouette.
+only where they form the silhouette. The round makers (`k.sphere`, `k.dome`, `k.capsule`, `k.torus`, `k.lathe`,
+`k.tube`) stay round at any `seg`: below 12 sides their default crease is raised just above the facet angle, so a
+thin 8-sided tube is drawn as a tube. `k.cylinder` and `k.cone` do the same from 9 sides up; with 3 to 8 sides
+the count names a shape (`k.cylinder(1, 0.5, { seg: 6 })` is a hexagonal bolt head) and every edge is drawn.
+Pass `crease` to decide for yourself.
+Options are checked: a misspelt name, or a number where the options object goes (`k.sphere(1, 8)`), throws and
+lists the options the maker takes.
 
 ```js
 k.box(3, 2, 0.6, { r: 0.3, round: 0.08 });
@@ -116,7 +123,8 @@ k.hull([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0.5, 0.5, 1.2], [-0.5, -0
 
 **`k.lathe`** The profile is drawn in a half plane: radius to the right, z up. List the points in order along the
 outline, either way round. Ends that are off the axis are capped flat. Go up the outside and back down the inside
-for a thick-walled vessel. `closed: true` is for a section that never touches the axis (a ring).
+for a thick-walled vessel. `closed: true` is for a section that never touches the axis (a ring): list the loop
+once, without repeating the first point at the end (a profile that ends where it starts without `closed` is refused).
 `angle` less than 360 gives a slice, starting on +x and turning counter-clockwise, with flat cut faces.
 
 ```js
@@ -128,7 +136,8 @@ k.lathe([[0.3, 0], [1, 0], [1, 0.6], [0.3, 0.6]], { angle: 270 });
 **`k.loft`** Sections are joined in order of z. Each outline is walked from the point straight to the right of its
 centre, and points the same fraction of the way round are joined, so corners stay sharp and a section given
 `rotate` carries its corners round with it. `scale: 0` ends in a point. `smooth: true` curves the walls through the
-sections (it can bulge a little past them); without it the walls between two sections are straight.
+sections without swinging past them (two equal sections in a row keep a straight wall between them); without it the
+walls between two sections are straight.
 
 ```js
 k.loft([{ shape: k.rect(1.4, 1.4), z: 0 }, { shape: k.rect(1.4, 1.4), z: 2, rotate: 45 }]);
@@ -136,11 +145,15 @@ k.loft([{ shape: k.circle(0.7), z: 0 }, { shape: k.circle(0.7), z: 1.2 }, { shap
 k.loft([{ shape: k.ellipse(0.3, 0.6), z: 0, scale: 0 }, { shape: k.ellipse(0.5, 0.9), z: 1.5 }, { shape: k.ellipse(0.4, 0.8), z: 4 }, { shape: k.ellipse(0.2, 0.5), z: 5 }], { smooth: true, axis: 'y' }).sit();
 ```
 
-**`k.tube` and `k.sweep`** By default the path is a smooth curve through the points (samples are added only where
-it bends). `smooth: false` keeps straight runs with mitred corners. `scale` and `twist` vary the section along the
-path: a number, `[start, end]`, or a function of the fraction along it (0..1); a scale of 0 ends in a point.
+**`k.tube` and `k.sweep`** By default the path is a smooth curve through the points: samples are added where it
+bends, until no step turns more than a 48-sided circle does (`steps`, default 10, is the most pieces between two
+of your points). `smooth: false` keeps straight runs with mitred corners. `scale` and `twist` vary the section
+along the path: a number, `[start, end]`, or a function of the fraction of the path's LENGTH covered so far
+(0 at the first point, 1 at the last); a scale of 0 ends in a point.
 In `k.sweep` the shape is the cross-section seen from the end of the path looking back, with its y axis up, so a
-wide flat shape lies flat along a level path.
+wide flat shape lies flat along a level path. "Up" is +z at the start of the path (+y when the path starts
+straight up or down) and is carried along the bends without twisting; `up: [x, y, z]` chooses another direction. A `closed` sweep with a `twist` must turn by an angle its section
+repeats at (any whole turn; 180 for a centred rectangle, which makes a Moebius band; 90 for a square), or it is refused.
 
 ```js
 k.tube([[0, 0, 0], [0.2, 0, 0.9], [-0.2, 0.3, 1.7], [0.5, 0.2, 2.3]], 0.4, { scale: [1, 0] });
@@ -167,12 +180,12 @@ Lists of `[x, y, z]`. A point written `[x, y]` lies on the ground.
 | Maker | What it is | Options (defaults) |
 | --- | --- | --- |
 | `k.arc(r, a0, a1, o)` | part of a circle; `r` may be `[rx, ry]` | `plane` `'xy'` flat, `'xz'` upright facing front, `'yz'` upright facing right; `at` centre; `seg` 48 per full turn |
-| `k.helix(r, pitch, turns, o)` | coil around the vertical axis, rising `pitch` per turn | `r2` end radius (pitch 0 and `r2` make a flat spiral); `seg` 32 per turn; `start` angle; `at`; negative `turns` wind clockwise |
+| `k.helix(r, pitch, turns, o)` | coil around the vertical axis, rising `pitch` per turn | `r2` end radius (pitch 0 and `r2` make a flat spiral); `seg` 48 per turn; `start` angle; `at`; negative `turns` wind clockwise |
 | `k.bezier(controls, o)` | one Bezier curve; 3 control points make a parabola, 4 a cubic | `seg` 24 |
 | `k.polyline(points, { round, seg, closed })` | straight runs joined by arcs of radius `round` | `seg` 6 per quarter turn |
 | `k.hang(a, b, sag, o)` | cable hanging between two points, dipping `sag` at the middle | `seg` 24 |
 | `k.loop(shape, { plane, at, hole })` | the outline of a 2D shape as a closed loop in space | for `k.tube(..., { closed: true })` |
-| `k.smooth(points, { closed, steps })` | the smooth curve `k.tube` would use, as points | for `k.stroke` |
+| `k.smooth(points, { closed, steps })` | the smooth curve `k.tube` would use, as points | for `k.stroke` and `k.lathe`; `steps` 10: the most pieces between two of your points |
 
 ```js
 k.tube(k.helix(0.6, 0.35, 5), 0.08);
@@ -188,7 +201,8 @@ k.stroke(k.smooth([[0, 0, 0], [1, 1, 0], [2, 0, 0], [3, 1, 0]]));
 
 `k.geo.<name>` gives the triangles of a solid without making a part: `{ positions, indices, rims }`. The names are
 `extrude` (what `k.prism` uses), `lathe`, `sphere`, `dome`, `cone`, `torus`, `capsule`, `wedge`, `rbox`, `loft`,
-`tube`, `sweep`, `surface`, `polyhedron` and `hull`, with the same arguments as on the kit. Reshape them with
+`tube`, `sweep`, `surface`, `polyhedron` and `hull`, with the same arguments as on the kit, except that they stand
+upright: `axis`, `crease` and the kit's other drawing options are refused (lay one down with `mapGeo`). Reshape them with
 `k.geo.mapGeo(geo, (x, y, z) => [x, y, z])`, join them with `k.geo.mergeGeos([a, b])`, and hand the result to
 `k.mesh` to draw it. Joining does not cut one solid out of another: there are no boolean operations.
 
@@ -210,9 +224,11 @@ k.mesh(k.geo.mergeGeos([bent, k.geo.mapGeo(k.geo.sphere(0.3), (x, y, z) => [x + 
 | a bent pipe | `k.tube(k.polyline([[0, 0, 0], [0, 0, 2], [2, 0, 2]], { round: 0.5 }), 0.2, { smooth: false })` |
 | a bent hollow pipe | `k.sweep(k.ring(0.3, 0.22), k.polyline([[0, 0, 0], [0, 0, 2], [2, 0, 2]], { round: 0.6 }), { smooth: false })` |
 | a cup, bowl or vase with a wall | `k.lathe([[0, 0], [1, 0], [1.2, 1.5], [1.1, 1.5], [0.9, 0.1], [0, 0.1]])` |
+| a smooth vase or teapot body from a few points | `k.lathe(k.smooth([[0, 0], [0.8, 0], [1.2, 0.6], [0.9, 1.6], [0.5, 2], [0.6, 2.3], [0, 2.3]]))` |
 | a handle | `k.tube(k.arc(0.5, -90, 90, { plane: 'xz', at: [1.1, 0, 0.8] }), 0.08)` |
 | a spring | `k.tube(k.helix(0.5, 0.3, 6), 0.06)` |
 | a flat spiral | `k.tube(k.helix(0.1, 0, 4, { r2: 1.2 }), 0.04).sit()` |
+| a sausage, or an arm with round ends | `k.tube(k.polyline([[0, 0, 0.3], [0, 0, 1.5], [1, 0, 1.5]], { round: 0.3 }), 0.2, { cap: 'round', smooth: false })` |
 | a hanging cable | `k.tube(k.hang([-3, 0, 3], [3, 0, 3], 1), 0.05)` |
 | a frame, belt or chain round an outline | `k.tube(k.loop(k.pill(3, 1), { plane: 'xz' }), 0.06, { closed: true, smooth: false }).sit()` |
 | a wheel standing up | `k.torus(1, 0.2, { axis: 'y' }).sit()` |
@@ -240,8 +256,8 @@ k.mesh(k.geo.mergeGeos([bent, k.geo.mapGeo(k.geo.sphere(0.3), (x, y, z) => [x + 
 | a band round a cylinder or ball | `k.outline(k.circle(1), { plane: 'xy' }).at(0, 0, 0.7)` |
 | lines over a curved surface | `k.strokes([0.25, 0.5, 0.75].map((v) => Array.from({ length: 33 }, (_, i) => [i / 8 - 2, v * 4 - 2, 0.6 + 0.3 * Math.sin((i / 32) * 6) * Math.cos(v * 5)])))` |
 
-There is no lettering: say what a label says with pills, dots, chevrons and bars (see the screen of the
-retro-terminal example).
+There is no lettering: say what a label says with pills, dots, chevrons and bars (a line of text on a screen is a
+row of pills of different lengths; a prompt is a small chevron).
 
 ## Pitfalls
 
@@ -249,12 +265,28 @@ retro-terminal example).
   a slab, a spout sunk into a kettle body, a rocker in its housing: each gets a thin line along the junction, found
   on screen, so parts may overlap freely. It is thinner than a real edge and cannot be styled per part. Two things it
   does not do: it draws nothing between faces of the SAME part (merge with `k.geo.mergeGeos` and the junction has no
-  line), and parts thinner than about two pixels on screen get none. Switch it off with `stage: { seams: false }`.
+  line), and parts thinner than about two pixels on screen get none. Switch it off with `stage: { seams: false }`
+  (seams belong to the drawing, not to the floor: `stage: false` alone leaves them on).
+- **Parts must overlap clearly or stay clearly apart.** Two surfaces closer than about a pixel (a disc 0.015 under
+  a tyre's surface, an axle end flush with a crank face, a 64-sided ring against a 72-sided one) take turns in
+  front of each other and the junction speckles. Push one part well into the other (a few percent of its size),
+  or leave a visible gap. For two round parts that share a surface, give both the same `seg`.
+- **A stroke lying on a curved surface is cut by it and shows past its edge.** The straight pieces of a ring or a
+  zigzag drawn on a turned body dip inside the wall between its vertices, and the far half of a ring floats outside
+  the silhouette as a second outline. For a line round a turned body, put it in the body: a small ledge in the
+  `k.lathe` profile (two points that make a corner sharper than 32 degrees) is drawn as a ring, or stand a thin
+  band on it (`k.torus(r + 0.01, 0.02, { tube: 8 })`). For marks on one side, lift them about 1% of the radius
+  (0.002 is not enough on a curve), give the stroke as many points as the surface has sides, and keep them on the
+  half that faces the camera.
+- **A part pushed into a hollow body shows inside it.** A spout or handle sunk into a solid kettle is hidden by
+  the kettle; sunk into a vessel with an open mouth, its root is visible through the mouth. Stop it at the wall,
+  or cover the inside with the liquid's surface or a lid.
 - **A smooth solid is only its silhouette.** A sphere is a circle and a capsule is a stadium until you give them
   marks: a band (`k.outline`), a rim, a seam. `k.rbox` draws the outlines of its flat faces for this reason.
 - **Fillets and drafts are reduced to fit, silently.** `round` and `roundBottom` cannot exceed half the height, and
-  no inset can go past the point where the outline (or the wall round a hole) closes up. If a fillet looks smaller
-  than you asked for, the outline is too narrow for it there.
+  no inset can go past the point where the outline (or the wall round a hole) closes up: a neck, a wall or a gap
+  between holes takes a fillet or draft of a little under half its width. If a fillet looks smaller than you asked
+  for, the outline is too narrow for it there.
 - **A crease is drawn only where faces meet at more than 32 degrees** (8 for `k.polyhedron` and `k.hull`). A gentle
   shoulder or a shallow ridge gets no line. Pass `crease: 20` to the solid to draw it, or a larger angle to hide a
   line you do not want.
@@ -267,8 +299,10 @@ retro-terminal example).
   radius larger than half the width, and sweep it with `smooth: false`.
 - **A smooth path overshoots sharp corners.** The curve passes through every point and swings wide to do it. For
   straight runs with true corners use `smooth: false`; for rounded corners of a known radius use `k.polyline`.
-- **Lathe profiles must stay on one side of the axis** (radius 0 or more) and must not cross themselves. A profile
-  that touches the axis in the middle makes two solids that meet in a point.
+- **Lathe profiles must stay on one side of the axis** (radius 0 or more), must enclose some area, and must not
+  cross or touch themselves, counting the flat caps from each end to the axis: an inner wall that crosses the outer
+  one is refused and the error names the place. A profile that touches the axis in the middle makes two solids that
+  meet in a point.
 - **Loft sections are solid outlines.** A section with a hole is refused. Very different neighbours (a long thin
   bar under a circle) are joined by fractions of their perimeter, which shears the wall; add a section between.
   In the shaded styles (duo, tint) the edge of the shadow on such a wall can look stepped.
@@ -278,7 +312,9 @@ retro-terminal example).
   of another face's edge, list it in that face too, or the solid has a crack (`verify` reports open edges).
 - **`k.path` keeps one outline.** Extra outlines in the data (the dot of an "i") are dropped; `k.paths` returns
   them all. Path data is filled, never stroked: an open path is closed for you.
-- **Outlines must not cross themselves, and holes must lie inside the outline, apart from each other.** The error
-  names the place where two edges cross.
+- **Outlines must not cross or touch themselves, and holes must lie inside the outline, apart from each other.**
+  Touching counts: a hole flush with the edge, two holes that kiss, a corner resting on another edge, or the same
+  hole added twice is refused, and the error names the place. A notch or a slot open at the edge is not a hole: draw
+  it into the outline with `k.poly`.
 - **Curved things cost triangles.** A default sphere is about 2,200 triangles and a default torus 2,560. For small
   or repeated parts pass a lower `seg` (12 to 24). `verify` fails a figure above 400,000 triangles.

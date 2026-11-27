@@ -126,7 +126,8 @@ Encoding needs ffmpeg on the PATH (or RASM_FFMPEG=/path/to/ffmpeg).`,
     help: `  --port <n>          the port to listen on (default 5391; 0 picks a free one)
 
 Serves the figure's own index.html, and a second page that always uses the skill's engine.
-Add ?style=bits&theme=dark&demo=1 to either address to try looks. Stop it with Ctrl+C.`,
+Add ?style=bits&theme=dark&demo=1 to either address to try looks. Stop it with Ctrl+C.
+A folder that is not a figure but holds pages (an index.html, or folders with one) is served as it is.`,
   },
   styles: { usage: 'rasm styles [--json]', about: 'list the styles', max: 0, opts: { json: 'flag' }, help: '  --json              print the list as JSON' },
   doctor: { usage: 'rasm doctor', about: 'check Node, the browser, WebGL, ffmpeg and the engine', max: 0, opts: {}, help: 'Exit code 0 when everything needed is there, 2 when something is missing. ffmpeg is optional.' },
@@ -683,19 +684,41 @@ function serveRoot(dir) {
   return root;
 }
 
+/** A folder that is not a figure but holds pages (a gallery, a site with figures in it), or null. */
+function pagesFolder(target) {
+  const abs = resolve(target || '.');
+  try { if (!statSync(abs).isDirectory() || existsSync(join(abs, 'figure.js'))) return null; } catch { return null; }
+  const has = (dir) => existsSync(join(dir, 'index.html'));
+  if (has(abs)) return { dir: abs, pages: ['/'] };
+  let pages = [];
+  try { pages = readdirSync(abs, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && has(join(abs, e.name))).map((e) => `/${encodeURIComponent(e.name)}/`); } catch { /* unreadable */ }
+  return pages.length ? { dir: abs, pages } : null;
+}
+
 async function cmdServe({ pos, opt }) {
-  const fig = resolveFigure(pos[0] || '.');
   const port = opt.port === undefined ? 5391 : number(opt.port, 'port', { min: 0, max: 65535, int: true, eg: 8080 });
+  const listen = async (routes) => {
+    try { return await serve(routes, { port }); }
+    catch (e) {
+      if (e.code === 'EADDRINUSE') throw new ToolError(`Port ${port} is already in use (another \`rasm serve\`?). Pass another one: --port ${port + 1}, or --port 0 for any free port.`);
+      if (e.code === 'EACCES') throw new ToolError(`Port ${port} needs administrator rights. Use a port above 1023: --port 5391`);
+      throw e;
+    }
+  };
+  // a folder of pages (a gallery of figures) is served as it is
+  const site = pagesFolder(pos[0]);
+  if (site) {
+    const srv = await listen({ '/': site.dir });
+    say(`Serving ${site.dir}`);
+    for (const page of site.pages) say(`  ${srv.url}${page}`);
+    say('Press Ctrl+C to stop.');
+    await new Promise(() => {});
+  }
+  const fig = resolveFigure(pos[0] || '.');
   const root = serveRoot(fig.dir);
   const base = posix(relative(root, fig.dir)).split('/').filter(Boolean).map(encodeURIComponent).join('/');
   const path = base ? `/${base}/` : '/';
-  let srv;
-  try { srv = await serve({ '/': root, '/__rasm/': ENGINE_DIR, '/__harness/': join(SKILL_DIR, 'scripts', 'harness') }, { port }); }
-  catch (e) {
-    if (e.code === 'EADDRINUSE') throw new ToolError(`Port ${port} is already in use (another \`rasm serve\`?). Pass another one: --port ${port + 1}, or --port 0 for any free port.`);
-    if (e.code === 'EACCES') throw new ToolError(`Port ${port} needs administrator rights. Use a port above 1023: --port 5391`);
-    throw e;
-  }
+  const srv = await listen({ '/': root, '/__rasm/': ENGINE_DIR, '/__harness/': join(SKILL_DIR, 'scripts', 'harness') });
   say(`Serving ${root}`);
   say(existsSync(join(fig.dir, 'index.html')) ? `  the figure's own page:    ${srv.url}${path}` : '  (that folder has no index.html; use the address below)');
   say(`  with the skill's engine:  ${srv.url}/__harness/index.html?figure=${path}${encodeURIComponent(fig.name)}`);

@@ -47,7 +47,7 @@ uniform vec4 uBand;           // v0, v1 (object-space height range of the glyph 
 uniform float uCells;         // share of data cells that are lit, 0..1
 uniform float uEdge;          // > 0: a tall wall. Cells run up the wall in this many columns from its front edge, thinning out
 uniform vec4 uBox;            // object-space bounds: x0, x1, y0, y1
-uniform vec4 uSpanY;          // flat extent along u of the outer wall facing -y (xy) and +y (zw); lo > hi = unknown
+uniform vec4 uSpanY;          // flat extent along u of the outer wall facing -y (xy) and +y (zw); (1, -1) = unknown, (3, -3) = no print here
 uniform vec4 uSpanX;          // the same for the outer walls facing +x (xy) and -x (zw)
 uniform float uSeed;
 uniform float uTick;          // integer-ish time step so digits can change
@@ -144,6 +144,7 @@ void main() {
       if (square && faceX) { if (abs(vO.x - uBox.y) < e) span = uSpanX.xy; else if (abs(vO.x - uBox.x) < e) span = uSpanX.zw; }
       else if (square) { if (abs(vO.y - uBox.z) < e) span = uSpanY.xy; else if (abs(vO.y - uBox.w) < e) span = uSpanY.zw; }
       bool known = span.y > span.x;
+      if (span.x - span.y > 4.0) pat = 0.0;                                      // an outer wall that cannot carry a clean row (figure.js)
       float u0 = known ? span.x : 0.0;
       if (known) flat_ = 1.0;                                                    // an outer wall is flat between its ends by construction
       if (pat < 0.5) {

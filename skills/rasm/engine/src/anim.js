@@ -179,6 +179,13 @@ export class Channel {
     return target;
   }
 
+  /** The time at which the target was last set, at or before t (-Infinity when it never was). */
+  changedAt(t) {
+    let at = this.base ? this.base.since : -Infinity;
+    for (const e of this.events) { if (e.t > t) break; if (e.to !== undefined) at = e.t; }
+    return at;
+  }
+
   /** @returns {[number, number]} value and velocity at time t */
   sample(t) {
     const s = this.start();
@@ -265,6 +272,9 @@ export class States {
     }
     return new Proxy(out, { get: (o, key) => (key in o ? o[key] : typeof key === 'string' ? 0 : undefined) });
   }
+
+  /** Seconds, at time t, since the state `name` was last set (set, add, toggle, tap); Infinity when it never was. */
+  since(name, t) { const ch = this.channels.get(name); return ch ? t - ch.changedAt(t) : Infinity; }
 
   reset() { for (const ch of this.channels.values()) ch.clear(); }
   truncate(t) { for (const ch of this.channels.values()) ch.truncate(t); }

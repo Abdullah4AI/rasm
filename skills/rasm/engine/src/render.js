@@ -1,10 +1,12 @@
 // The frame pipeline. Five small passes, all in one WebGL context:
 //
 //   1. depth    occluding fills only, into a depth texture       -> what hides what
+//               (a second one without the parts being faded, on frames that have any: those hide only in part)
 //   2. colour   fills into a multisampled target (plate colour, tone ramps, accent)
 //      seams    lines where two parts meet or pass through each other, found on screen (seams.js)
 //   3. lines    every line mesh on top; each fragment reads pass 1 to decide visible / hidden
-//   4. glow     accent parts into a small target (still occluded), blurred
+//   4. glow     accent parts into a small target (still occluded), blurred; and their whole silhouette, so the
+//               glow is kept off parts that sit in front of the glowing one
 //   5. present  scene + glow + grain (or the dot-matrix look) to the canvas
 //
 // Colours are display-referred sRGB all the way through: nothing is lit, so nothing is linearised.
@@ -17,7 +19,9 @@ import {
 
 import { SeamPass } from './seams.js';
 
-export const LAYER = { fill: 0, line: 1, glow: 2, soft: 3 };
+// fill: faces that hide what is behind. soft: faces that hide nothing. fade: faces of a part its author is fading
+// this frame (they hide in proportion to their opacity). glow: accent faces that glow. line: every line mesh.
+export const LAYER = { fill: 0, line: 1, glow: 2, soft: 3, fade: 4 };
 
 const FS_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -46,6 +50,8 @@ const PRESENT_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D uScene;
 uniform sampler2D uGlow;
+uniform sampler2D uGlowRaw;   // the glowing parts where they are visible, before the blur
+uniform sampler2D uGlowSil;   // their whole silhouette, covered or not
 uniform vec2 uRes;            // device px
 uniform float uDpr;
 uniform vec3 uGlowParams;     // strength, additive (1) or blend toward the glow colour (0), unused
@@ -75,6 +81,9 @@ void main() {
       // The glow lands on the plate and on faces painted in the plate colour. A pixel that is already something else
       // (the accent part itself, a line) keeps its colour, so the hero is never bleached and neutral lines stay neutral.
       float keep = 1.0 - smoothstep(0.05, 0.22, length(col - uPlate * alpha));
+      // A part that sits in front of the glowing one (a window on a lit body, a label on a key) is not lit by it:
+      // inside the glowing part's silhouette, wherever something else covers it, there is no glow.
+      keep *= 1.0 - clamp(texture2D(uGlowSil, vUv).r - texture2D(uGlowRaw, vUv).a, 0.0, 1.0);
       if (uGlowParams.y > 0.5) { col += glow.rgb * g * keep; alpha = max(alpha, min(1.0, glow.a * g * keep)); }
       else { float a = clamp(glow.a * g, 0.0, 1.0) * keep; col = col * (1.0 - a) + glow.rgb / max(glow.a, 1e-4) * a; alpha = max(alpha, a); }
     }
@@ -150,7 +159,11 @@ export class Pipeline {
     depthTexture.minFilter = depthTexture.magFilter = NearestFilter;
     this.depthRT = new WebGLRenderTarget(1, 1, { depthTexture, depthBuffer: true, minFilter: NearestFilter, magFilter: NearestFilter });
     this.sceneRT = new WebGLRenderTarget(1, 1, { samples: this.samples, depthBuffer: true, minFilter: LinearFilter, magFilter: LinearFilter });
+    const solidDepth = new DepthTexture(1, 1, UnsignedIntType);
+    solidDepth.minFilter = solidDepth.magFilter = NearestFilter;
+    this.depthSolidRT = new WebGLRenderTarget(1, 1, { depthTexture: solidDepth, depthBuffer: true, minFilter: NearestFilter, magFilter: NearestFilter });
     this.glowMask = new WebGLRenderTarget(1, 1, { depthBuffer: true, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.glowSil = new WebGLRenderTarget(1, 1, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
     this.glowA = new WebGLRenderTarget(1, 1, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
     this.glowB = new WebGLRenderTarget(1, 1, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
 
@@ -158,10 +171,11 @@ export class Pipeline {
     // The glow pass draws the accent parts again over a depth pre-pass. Its occluders sit a little further back,
     // so an accent part always wins against its own depth and is still hidden by anything truly in front.
     this.glowDepthMaterial = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 8 });
+    this.silMaterial = new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide, depthTest: false, depthWrite: false });
     this.fsCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.blur = fullscreen(BLUR_FRAG, { uTex: { value: null }, uStep: { value: new Vector2() } });
     this.present = fullscreen(PRESENT_FRAG, {
-      uScene: { value: null }, uGlow: { value: null }, uRes: { value: new Vector2(1, 1) }, uDpr: { value: 1 },
+      uScene: { value: null }, uGlow: { value: null }, uGlowRaw: { value: null }, uGlowSil: { value: null }, uRes: { value: new Vector2(1, 1) }, uDpr: { value: 1 },
       uGlowParams: { value: new Vector3(0, 1, 0) }, uGrain: { value: new Vector2(0, 0) }, uVignette: { value: 0 },
       uPlate: { value: new Vector3(1, 1, 1) }, uPlateAlpha: { value: 1 }, uMode: { value: 0 },
       uDots: { value: new Vector4(7, 0.06, 0.46, 0.8) }, uDotInk: { value: new Vector3(0, 0, 0) }, uDotAccent: { value: new Vector3(1, 0.5, 0) },
@@ -193,10 +207,11 @@ export class Pipeline {
     }
     this.width = w; this.height = h; this.dpr = dpr; this.cssW = cssW; this.cssH = cssH;
     this.depthRT.setSize(w, h);
+    this.depthSolidRT.setSize(w, h);
     this.sceneRT.setSize(w, h);
     this.seams.setSize(w, h);
     const gw = Math.max(1, Math.round(w / 4)), gh = Math.max(1, Math.round(h / 4));
-    this.glowMask.setSize(gw, gh); this.glowA.setSize(gw, gh); this.glowB.setSize(gw, gh);
+    this.glowMask.setSize(gw, gh); this.glowSil.setSize(gw, gh); this.glowA.setSize(gw, gh); this.glowB.setSize(gw, gh);
     return true;
   }
 
@@ -204,7 +219,8 @@ export class Pipeline {
    * @param {Scene} scene
    * @param {Camera} camera
    * @param {object} look  resolved style numbers: { plate:[r,g,b], plateAlpha, glow:{strength,radius,add}, grain, grainSeed,
-   *                        vignette, dots:null|{cell,min,max,gamma,ink,accent}, pointer:[x,y,r]|null, hasGlow }
+   *                        vignette, dots:null|{cell,min,max,gamma,ink,accent}, pointer:[x,y,r]|null, hasGlow,
+   *                        fading: some part is on LAYER.fade this frame }
    */
   render(scene, camera, look) {
     const gl = this.gl;
@@ -212,11 +228,18 @@ export class Pipeline {
     gl.info.reset?.();
     gl.info.autoReset = false;
 
-    // 1. depth
-    camera.layers.set(LAYER.fill);
+    // 1. depth: everything that hides, then (only on frames where a part is being faded) the same without those parts
     scene.overrideMaterial = this.depthMaterial;
-    gl.setRenderTarget(this.depthRT);
     gl.setClearColor(0x000000, 0);
+    if (look.fading) {
+      camera.layers.set(LAYER.fill);
+      gl.setRenderTarget(this.depthSolidRT);
+      gl.clear(true, true, false);
+      gl.render(scene, camera);
+    }
+    camera.layers.set(LAYER.fill);
+    camera.layers.enable(LAYER.fade);
+    gl.setRenderTarget(this.depthRT);
     gl.clear(true, true, false);
     gl.render(scene, camera);
     scene.overrideMaterial = null;
@@ -229,10 +252,11 @@ export class Pipeline {
     gl.clear(true, true, false);
     camera.layers.set(LAYER.fill);
     camera.layers.enable(LAYER.soft);
+    camera.layers.enable(LAYER.fade);
     gl.render(scene, camera);
 
     // 2b. seam lines where parts meet or pass through each other (under the real lines, so those win)
-    this.seams.renderIds(gl, scene, camera, LAYER.fill);
+    this.seams.renderIds(gl, scene, camera, [LAYER.fill, LAYER.fade]);
     if (this.seamLook && this.seamLook.alpha > 0) {
       this.seams.draw(gl, camera, this.sceneRT, { ...this.seamLook, dpr: this.dpr, cssH: this.cssH });
     }
@@ -249,11 +273,18 @@ export class Pipeline {
       gl.setClearColor(0x000000, 0);
       gl.clear(true, true, false);
       camera.layers.set(LAYER.fill);
+      camera.layers.enable(LAYER.fade);
       scene.overrideMaterial = this.glowDepthMaterial;
       gl.render(scene, camera);
       scene.overrideMaterial = null;
       camera.layers.set(LAYER.glow);
       gl.render(scene, camera);
+      // the same parts again with nothing in front of them: their whole silhouette
+      gl.setRenderTarget(this.glowSil);
+      gl.clear(true, false, false);
+      scene.overrideMaterial = this.silMaterial;
+      gl.render(scene, camera);
+      scene.overrideMaterial = null;
       const sigma = Math.max(0.5, (look.glow.radius * this.dpr) / 4 / 2);
       const u = this.blur.material.uniforms;
       u.uTex.value = this.glowMask.texture; u.uStep.value.set((sigma * 0.5) / this.glowMask.width, 0);
@@ -264,12 +295,15 @@ export class Pipeline {
       gl.setClearColor(0x000000, 0);
       gl.setRenderTarget(this.glowB); gl.clear(true, false, false);
       gl.setRenderTarget(this.glowMask); gl.clear(true, true, false);
+      gl.setRenderTarget(this.glowSil); gl.clear(true, false, false);
     }
 
     // 5. present
     const p = this.present.material.uniforms;
     p.uScene.value = this.sceneRT.texture;
     p.uGlow.value = this.glowB.texture;
+    p.uGlowRaw.value = this.glowMask.texture;
+    p.uGlowSil.value = this.glowSil.texture;
     p.uRes.value.set(this.width, this.height);
     p.uDpr.value = this.dpr;
     p.uGlowParams.value.set(glowOn ? look.glow.strength : 0, look.glow.add ? 1 : 0, 0);
@@ -293,9 +327,9 @@ export class Pipeline {
   }
 
   dispose() {
-    for (const rt of [this.depthRT, this.sceneRT, this.glowMask, this.glowA, this.glowB]) rt.dispose();
+    for (const rt of [this.depthRT, this.depthSolidRT, this.sceneRT, this.glowMask, this.glowSil, this.glowA, this.glowB]) rt.dispose();
     this.seams.dispose();
-    this.depthMaterial.dispose(); this.glowDepthMaterial.dispose(); this.blur.material.dispose(); this.present.material.dispose();
+    this.depthMaterial.dispose(); this.glowDepthMaterial.dispose(); this.silMaterial.dispose(); this.blur.material.dispose(); this.present.material.dispose();
     this.gl.dispose();
   }
 }

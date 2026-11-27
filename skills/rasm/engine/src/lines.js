@@ -147,6 +147,9 @@ uniform float uDpr;
 uniform sampler2D uDepth;
 uniform float uDepthBias;
 uniform sampler2D uDepthExact;          // the scene depth with no push-back (from the seam pass), for stage guides
+uniform sampler2D uDepthSolid;          // like uDepth, without the parts being faded (only drawn when uFading is on)
+uniform sampler2D uIds;                 // seam pass: alpha = 0.5 + half of how strongly the nearest part hides
+uniform float uFading;                  // 1 on frames where some part is being faded by its author
 uniform float uGuideFade;               // stage guides fade out as the camera drops to eye level
 uniform float uOccluded;                // 0 = lines ignore the depth pass (overlays), 1 = hidden where covered, 2 = also never drawn as hidden lines
 uniform vec3 uColors[${TONE_COUNT}];
@@ -233,17 +236,32 @@ void main() {
       scene = max(scene, texture2D(uDepth, uv - vec2(0.0, tap.y)).x);
     }
     if (z > scene + bias) {
-      if (uHidden.x <= 0.0 || uOccluded > 1.5) discard;
-      col = uHiddenColor;
-      alpha *= uHidden.x;
-      if (uHidden.y > 0.0) {
-        float period = (uHidden.y + uHidden.z);
-        // a contour of a round part is made of many short mesh edges, each with its own arc length: take the dash
-        // phase from the screen instead, so a hidden outline is dashed as evenly as a hidden straight edge
-        vec2 run = vPB - vPA;
-        float along = vKind > 0.5 && vKind < 1.5 ? dot(c, run / max(length(run), 1e-4)) / max(uDpr, 1.0) : arc * uPxPerUnit;
-        float m = mod(along, period);
-        alpha *= 1.0 - smoothstep(uHidden.y - 0.5, uHidden.y + 0.5, m);
+      // Something is in front. If nothing solid is, the cover is a part its author is fading (alpha between 0 and
+      // 1): it hides in proportion to its opacity, so what is behind comes up as it goes instead of popping in.
+      float through = 0.0;
+      if (uFading > 0.5) {
+        float solid = texture2D(uDepthSolid, uv).x;
+        solid = max(solid, texture2D(uDepthSolid, uv + vec2(tap.x, 0.0)).x);
+        solid = max(solid, texture2D(uDepthSolid, uv - vec2(tap.x, 0.0)).x);
+        solid = max(solid, texture2D(uDepthSolid, uv + vec2(0.0, tap.y)).x);
+        solid = max(solid, texture2D(uDepthSolid, uv - vec2(0.0, tap.y)).x);
+        if (z <= solid + uDepthBias) through = 1.0 - clamp(texture2D(uIds, uv).a * 2.0 - 1.0, 0.0, 1.0);
+      }
+      if (through > 0.004) {
+        alpha *= through;
+      } else {
+        if (uHidden.x <= 0.0 || uOccluded > 1.5) discard;
+        col = uHiddenColor;
+        alpha *= uHidden.x;
+        if (uHidden.y > 0.0) {
+          float period = (uHidden.y + uHidden.z);
+          // a contour of a round part is made of many short mesh edges, each with its own arc length: take the dash
+          // phase from the screen instead, so a hidden outline is dashed as evenly as a hidden straight edge
+          vec2 run = vPB - vPA;
+          float along = vKind > 0.5 && vKind < 1.5 ? dot(c, run / max(length(run), 1e-4)) / max(uDpr, 1.0) : arc * uPxPerUnit;
+          float m = mod(along, period);
+          alpha *= 1.0 - smoothstep(uHidden.y - 0.5, uHidden.y + 0.5, m);
+        }
       }
     }
   }
@@ -306,6 +324,9 @@ export function sharedLineUniforms() {
     uDepth: { value: null },
     uDepthBias: { value: 0.00015 },   // set each frame to half a device pixel of depth (figure.js placeCamera)
     uDepthExact: { value: null },
+    uDepthSolid: { value: null },
+    uIds: { value: null },
+    uFading: { value: 0 },
     uGuideFade: { value: 1 },
     uWidths: { value: new Array(TONE_COUNT).fill(1.25) },
     uColors: { value: Array.from({ length: TONE_COUNT }, () => new Vector3(1, 1, 1)) },

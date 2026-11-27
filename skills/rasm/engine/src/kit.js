@@ -668,6 +668,22 @@ export function createKit(fig) {
     return axisMap(S3.mapGeo(geo, (x, y, z) => [x, y, z - mid]), axis);
   };
 
+  // Options every solid takes, on top of its own; the solid makers check that nothing else was passed.
+  const COMMON = ['crease', 'tone', 'dash'];
+  const PRISM = ['round', 'roundBottom', 'taper', 'seg', 'rim'];
+  /** [all the options, the ones the geometry builder reads]; throws on an unknown name or a bad crease. */
+  const check = (opts, name, own) => {
+    const o = S2.options(opts, `k.${name}`, [...own, ...COMMON]);
+    if (o.crease !== undefined && !(typeof o.crease === 'number' && o.crease >= 0 && o.crease <= 180)) throw new Error(`rasm: k.${name} crease must be an angle in degrees from 0 to 180 (default 32), got ${typeof o.crease === 'string' ? JSON.stringify(o.crease) : o.crease}.`);
+    const { crease, tone, dash, axis, ...rest } = o;
+    return [o, rest];
+  };
+  // A round part with fewer than 12 sides turns more than 30 degrees from one side to the next, so at the default
+  // crease every side would be drawn as a line. Unless the author chose a crease, keep such a part round.
+  // A cylinder or cone with 3 to 8 sides is the exception (`from` 9): there the count names a shape, a hexagonal
+  // bolt head or an octagonal post, and its edges are the point.
+  const roundCrease = (o, seg, from = 3) => (o.crease === undefined && typeof seg === 'number' && seg >= from && seg < 12 ? { ...o, crease: 360 / seg + 2 } : o);
+
   const k = {
     // ---- 2D shapes
     rect: S2.rect, rrect: S2.rrect, circle: S2.circle, ellipse: S2.ellipse, ngon: S2.ngon, star: S2.star, pill: S2.pill,
@@ -692,37 +708,48 @@ export function createKit(fig) {
      * axis 'x' reads it as a right-side view and gives it width. For 'x' and 'y' the part's origin is the shape's
      * origin at mid-depth, `round` rounds the edge that faces the viewer (front or right), and `.sit()` grounds it.
      */
-    prism(shape, height, opts = {}) { return solid(lay(S3.extrude(shape, height, opts), opts.axis), opts); },
+    prism(shape, height, opts) { const [o, rest] = check(opts, 'prism', [...PRISM, 'axis']); return solid(lay(S3.extrude(shape, height, rest), o.axis), o); },
     /** Box w (x) by d (y) by h (z). opts: { r: corner radius in plan, round: top edge fillet, roundBottom }. */
-    box(w, d, h, opts = {}) { return solid(S3.extrude(opts.r ? S2.rrect(w, d, opts.r) : S2.rect(w, d), h, opts), opts); },
+    box(w, d, h, opts) {
+      const [o, { r, ...rest }] = check(opts, 'box', ['r', ...PRISM]);
+      return solid(S3.extrude(r ? S2.rrect(w, d, r) : S2.rect(w, d), h, rest), o);
+    },
     /** Box with every edge and corner rounded with radius r. opts: { seg, rims: 'all' | 'top' | false }. */
-    rbox(w, d, h, r, opts = {}) { return solid(S3.rbox(w, d, h, r, opts), opts); },
+    rbox(w, d, h, r, opts) { const [o, rest] = check(opts, 'rbox', ['seg', 'rims']); return solid(S3.rbox(w, d, h, r, rest), o); },
     // The round solids take axis: 'x' or 'y' to lie on their side, centred on their origin (like prism).
-    cylinder(r, h, opts = {}) { return solid(lay(S3.extrude(S2.circle(r, opts.seg ?? 48), h, { ...opts, seg: opts.roundSeg }), opts.axis), opts); },
-    cone(r, h, opts = {}) { return solid(lay(S3.cone(r, h, opts), opts.axis), opts); },
-    pyramid(sides, r, h, opts = {}) { return solid(lay(S3.cone(r, h, { ...opts, sides }), opts.axis), opts); },
-    sphere(r, opts = {}) { return solid(S3.sphere(r, opts.seg ?? 48), opts); },
-    dome(r, opts = {}) { return solid(lay(S3.dome(r, opts.seg ?? 48), opts.axis), opts); },
-    capsule(r, h, opts = {}) { return solid(lay(S3.capsule(r, h, opts.seg ?? 40), opts.axis), opts); },
-    torus(R, r, opts = {}) { return solid(lay(S3.torus(R, r, opts), opts.axis), opts); },
-    wedge(w, d, h, opts = {}) { return solid(S3.wedge(w, d, h), opts); },
+    cylinder(r, h, opts) {
+      const [o, { seg = 48, roundSeg, ...rest }] = check(opts, 'cylinder', ['seg', 'roundSeg', 'round', 'roundBottom', 'taper', 'rim', 'axis']);
+      return solid(lay(S3.extrude(S2.circle(r, seg), h, { ...rest, seg: roundSeg }), o.axis), roundCrease(o, seg, 9));
+    },
+    cone(r, h, opts) { const [o, rest] = check(opts, 'cone', ['r2', 'seg', 'axis']); return solid(lay(S3.cone(r, h, rest), o.axis), roundCrease(o, rest.seg ?? 48, 9)); },
+    pyramid(sides, r, h, opts) { const [o, rest] = check(opts, 'pyramid', ['r2', 'axis']); return solid(lay(S3.cone(r, h, { ...rest, sides }), o.axis), o); },
+    sphere(r, opts) { const [o, rest] = check(opts, 'sphere', ['seg']); return solid(S3.sphere(r, rest), roundCrease(o, rest.seg ?? 48)); },
+    dome(r, opts) { const [o, rest] = check(opts, 'dome', ['seg', 'axis']); return solid(lay(S3.dome(r, rest), o.axis), roundCrease(o, rest.seg ?? 48)); },
+    capsule(r, h, opts) { const [o, rest] = check(opts, 'capsule', ['seg', 'axis']); return solid(lay(S3.capsule(r, h, rest), o.axis), roundCrease(o, rest.seg ?? 40)); },
+    torus(R, r, opts) { const [o, rest] = check(opts, 'torus', ['seg', 'tube', 'axis']); return solid(lay(S3.torus(R, r, rest), o.axis), roundCrease(o, Math.min(rest.seg ?? 64, rest.tube ?? 20))); },
+    wedge(w, d, h, opts) { const [o] = check(opts, 'wedge', []); return solid(S3.wedge(w, d, h), o); },
     /** Revolve [[radius, z], ...] around the vertical axis. opts: { seg, cap, closed, angle, axis }. */
-    lathe(profile, opts = {}) { return solid(lay(S3.lathe(profile, opts), opts.axis), opts); },
+    lathe(profile, opts) { const [o, rest] = check(opts, 'lathe', ['seg', 'cap', 'closed', 'angle', 'axis']); return solid(lay(S3.lathe(profile, rest), o.axis), roundCrease(o, rest.seg ?? 48)); },
     /** Blend through cross-sections [{ shape, z, scale, rotate, at }, ...]. opts: { smooth, steps, cap, axis }. */
-    loft(sections, opts = {}) { return solid(lay(S3.loft(sections, opts), opts.axis), opts); },
-    /** Round tube through 3D points (absolute coordinates). opts: { seg, closed, smooth, steps, scale, twist }. */
-    tube(points, r, opts = {}) { return solid(S3.tube(points, r, opts), opts); },
+    loft(sections, opts) { const [o, rest] = check(opts, 'loft', ['smooth', 'steps', 'cap', 'axis']); return solid(lay(S3.loft(sections, rest), o.axis), o); },
+    /** Round tube through 3D points (absolute coordinates). opts: { seg, closed, smooth, steps, scale, twist, cap }. */
+    tube(points, r, opts) { const [o, rest] = check(opts, 'tube', ['seg', 'closed', 'smooth', 'steps', 'scale', 'twist', 'cap']); return solid(S3.tube(points, r, rest), roundCrease(o, rest.seg ?? 16)); },
     /** Sweep any 2D shape along 3D points; the shape's y axis points up. opts as tube, plus up. */
-    sweep(shape, points, opts = {}) { return solid(S3.sweep(shape, points, opts), opts); },
+    sweep(shape, points, opts) { const [o, rest] = check(opts, 'sweep', ['closed', 'smooth', 'steps', 'scale', 'twist', 'cap', 'up']); return solid(S3.sweep(shape, points, rest), o); },
     /** A surface from fn(u, v) => [x, y, z], u and v from 0 to 1. opts: { closedU, closedV, thickness, base, flip }. */
-    surface(fn, nu, nv, opts) { const o = [nu, nv, opts].find((v) => v && typeof v === 'object') || {}; return solid(S3.surface(fn, nu, nv, opts), o); },
+    surface(fn, nu, nv, opts) {
+      // the options may come in place of nu or nv: surface(fn, { thickness })
+      if (nu && typeof nu === 'object') { opts = nu; nu = undefined; nv = undefined; } else if (nv && typeof nv === 'object') { opts = nv; nv = undefined; }
+      const [o, rest] = check(opts, 'surface', ['closedU', 'closedV', 'thickness', 'base', 'flip']);
+      return solid(S3.surface(fn, nu ?? 24, nv ?? nu ?? 24, rest), o);
+    },
     // Faceted solids draw every edge between two faces that meet at more than 8 degrees (crease: 8), not 32.
     /** Any polyhedron: corner points and faces as lists of corner numbers (any number of corners per face). */
-    polyhedron(vertices, faces, opts = {}) { return solid(S3.polyhedron(vertices, faces), { crease: 8, ...opts }); },
+    polyhedron(vertices, faces, opts) { const [o] = check(opts, 'polyhedron', []); return solid(S3.polyhedron(vertices, faces), { crease: 8, ...o }); },
     /** The convex solid round a set of points [[x, y, z], ...]: gems, rocks, dice. The faces are worked out for you. */
-    hull(points, opts = {}) { return solid(S3.hull(points), { crease: 8, ...opts }); },
+    hull(points, opts) { const [o] = check(opts, 'hull', []); return solid(S3.hull(points), { crease: 8, ...o }); },
     /** Any triangle mesh: a THREE.BufferGeometry, or { positions, indices }. opts: { crease } in degrees. */
-    mesh(geometry, opts = {}) { return solid(S3.fromGeometry(geometry), opts); },
+    mesh(geometry, opts) { const [o] = check(opts, 'mesh', []); return solid(S3.fromGeometry(geometry), o); },
     /** Several geos or parts' raw geometry fused into one part (no boolean; faces are simply combined). */
     geo: S3,
 

@@ -230,3 +230,64 @@ test('extrude rejects bad input with a message that says what to pass', () => {
   assert.throws(() => S3.extrude(S2.rect(2, 2).hole(S2.circle(0.5), 1, 0), 1), /rasm: .*hole/);
   assert.throws(() => S3.extrude(new S2.Shape2([[0, 0], [2, 2], [2, 0], [0, 1.5]]), 1), /rasm: .*crosses itself/);
 });
+
+/** A rectilinear outline on a 0.1 grid: columns side by side, so it has necks, steps and edges in line. */
+function skyline(rng) {
+  const cols = rng.int(2, 7), xs = [0], top = [], bot = [];
+  for (let i = 0; i < cols; i++) xs.push(Math.round((xs[i] + rng.pick([0.2, 0.3, 0.4, 0.5, 1, 1.5])) * 10) / 10);
+  for (let i = 0; i < cols; i++) { bot.push(rng.pick([0, 0, 0.1, 0.3, 0.5])); top.push(Math.round((bot[i] + rng.pick([0.2, 0.4, 0.5, 1, 1.3, 2])) * 10) / 10); }
+  for (let i = 1; i < cols; i++) {
+    if (Math.min(top[i], top[i - 1]) - Math.max(bot[i], bot[i - 1]) < 0.15) { bot[i] = bot[i - 1]; top[i] = Math.max(Math.round((top[i - 1] + 0.2) * 10) / 10, bot[i] + 0.4); }
+  }
+  const pts = [];
+  for (let i = 0; i < cols; i++) pts.push([xs[i], bot[i]], [xs[i + 1], bot[i]]);
+  for (let i = cols - 1; i >= 0; i--) pts.push([xs[i + 1], top[i]], [xs[i], top[i]]);
+  return S2.poly(pts);
+}
+
+test('fillets and drafts are reduced to fit where a neck, a wall or a gap between holes is too narrow', () => {
+  const H = S2.poly([[0, 0], [1, 0], [1, 1.3], [2, 1.3], [2, 0], [3, 0], [3, 3], [2, 3], [2, 1.7], [1, 1.7], [1, 3], [0, 3]]);   // crossbar 0.4
+  const dumbbell = S2.poly([[0, 0], [1, 0], [1, 0.3], [2, 0.3], [2, 0], [3, 0], [3, 1], [2, 1], [2, 0.7], [1, 0.7], [1, 1], [0, 1]]);
+  const bolt = S2.poly([[0.2, 1.5], [-0.6, 0.1], [-0.05, 0.1], [-0.4, -1.5], [0.7, 0.4], [0.1, 0.4], [0.6, 1.5]]);
+  const cases = [
+    ['H round 0.3', H, 0.6, { round: 0.3 }, 0], ['H round 0.21', H, 0.6, { round: 0.21 }, 0], ['H taper 0.25', H, 0.6, { taper: 0.25 }, 0],
+    ['dumbbell round 0.25', dumbbell, 0.5, { round: 0.25 }, 0], ['dumbbell top and bottom 0.2', dumbbell, 0.5, { round: 0.2, roundBottom: 0.2 }, 0],
+    ['window 0.4 from the edge, round 0.2', S2.rect(4, 2).hole(S2.rect(1, 1.2)), 0.5, { round: 0.2 }, 1],
+    ['two holes 0.4 apart, round 0.2', S2.rect(4, 2).hole(S2.rect(1, 1), -0.7, 0).hole(S2.rect(1, 1), 0.7, 0), 0.5, { round: 0.2 }, 2],
+    ['two holes 0.4 apart, round 0.25', S2.rect(4, 2).hole(S2.rect(1, 1), -0.7, 0).hole(S2.rect(1, 1), 0.7, 0), 0.5, { round: 0.25 }, 2],
+    ['lightning bolt round 0.15', bolt, 0.4, { round: 0.15 }, 0],
+    ['thin star round 0.46', S2.star(5, 1, 0.22), 1, { round: 0.46 }, 0], ['thin star taper 0.2', S2.star(5, 1, 0.22), 1, { taper: 0.2 }, 0],
+  ];
+  for (const [name, shape, h, o, holes] of cases) assertClosed(S3.extrude(shape, h, o), name, { euler: 2 - 2 * holes });
+  // a fillet that fits is kept as asked
+  const fits = S3.extrude(H, 0.6, { round: 0.15 }), top = (g) => { let m = Infinity; for (let i = 0; i < g.positions.length; i += 3) if (g.positions[i + 2] > 0.6 - 1e-6) m = Math.min(m, g.positions[i]); return m; };
+  close(top(fits), 0.15, 1e-6, 'the top face starts 0.15 in');
+  // random rectilinear outlines, with and without holes, and every option
+  const rng = mulberry32(71);
+  for (let k = 0; k < 300; k++) {
+    let shape = skyline(rng), holes = 0;
+    if (rng() < 0.3) {
+      shape = S2.rect(4, 2);
+      holes = rng.int(1, 3);
+      for (let i = 0; i < holes; i++) shape = shape.hole(S2.rect(rng.pick([0.4, 0.6]), rng.pick([0.4, 0.8, 1.2])), -1.2 + i * 1.2 + rng.pick([0, 0.1, -0.1]), rng.pick([0, 0.1, -0.2]));
+    }
+    const o = {};
+    const amount = () => rng.pick([0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5]);
+    if (rng() < 0.7) o.round = amount();
+    if (rng() < 0.4) o.roundBottom = amount();
+    if (rng() < 0.4) o.taper = amount() * (rng() < 0.3 ? -1 : 1);
+    if (rng() < 0.3) o.seg = rng.int(1, 6);
+    const h = rng.pick([0.3, 0.5, 0.6, 1, 2]);
+    assertClosed(S3.extrude(shape, h, o), `#${k} ${JSON.stringify(shape.outer)} holes ${holes} h ${h} ${JSON.stringify(o)}`, { euler: 2 - 2 * holes });
+  }
+});
+
+test('offset() refuses a distance the shape is too narrow for, instead of folding it', () => {
+  const H = S2.poly([[0, 0], [1, 0], [1, 1.3], [2, 1.3], [2, 0], [3, 0], [3, 3], [2, 3], [2, 1.7], [1, 1.7], [1, 3], [0, 3]]);
+  assert.ok(H.offset(-0.19).area > 0, 'a distance that fits is fine');
+  assert.throws(() => H.offset(-0.21), /rasm: offset\(-0\.21\) is more than this shape can take: .*narrower than 0\.42/);
+  assert.throws(() => H.offset(-0.3), /rasm: offset\(-0\.3\) .*fold over itself/);
+  const plate = S2.rect(4, 2).hole(S2.rect(1, 1), -0.7, 0).hole(S2.rect(1, 1), 0.7, 0);
+  assert.ok(plate.offset(-0.15).area > 0);
+  assert.throws(() => plate.offset(-0.25), /rasm: offset\(-0\.25\) is more than this shape can take/);
+});
