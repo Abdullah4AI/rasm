@@ -3,6 +3,7 @@
 //
 // Edge kinds
 //   HARD   (0)  the two faces meet at more than `crease` degrees, or the edge is open (one face). Always drawn.
+//               Also an edge a little under that angle when it carries such a crease straight on.
 //   SMOOTH (1)  the surface is curved here. Drawn only while it is a contour (one face toward the eye, one away),
 //               which the line shader decides per frame from the two opposite vertices c0 and c1.
 //   MARK   (2)  a stroke the author drew. Always drawn. (Made in lines.js, not here.)
@@ -12,6 +13,76 @@ export const SMOOTH = 1;
 export const MARK = 2;
 
 const DEG = Math.PI / 180;
+const FAINT = 0.6;      // an edge within this share of the crease angle can continue a crease that runs into it
+const STRAIGHT = 35;    // ... if it carries on within this many degrees of straight
+
+const NONE = 0xffffffff;
+
+/** Bounding box of xyz triples, ignoring non-finite points. `bad` counts those. */
+export function boundsOf(positions) {
+  const nv = Math.floor(positions.length / 3);
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let bad = 0;
+  for (let i = 0; i < nv; i++) {
+    const x = positions[3 * i], y = positions[3 * i + 1], z = positions[3 * i + 2];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) { bad++; continue; }
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  if (bad === nv) return { min: [0, 0, 0], max: [0, 0, 0], diag: 0, bad, count: nv };
+  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ], diag: Math.hypot(maxX - minX, maxY - minY, maxZ - minZ), bad, count: nv };
+}
+
+/** The weld tolerance analyze() uses when none is given: 1/50000 of the bounding-box diagonal. */
+export const defaultWeld = (diag) => (diag || 1) * 2e-5;
+
+/**
+ * Join vertices that are within `tol` of each other. The first vertex seen at a place keeps its coordinates and
+ * every later one within `tol` of it is mapped onto it, wherever the two fall on the grid used to find them.
+ * @returns {{ map: Uint32Array, P: number[] }} map[i] is the welded id of input vertex i (0xffffffff if it is
+ *   not finite); P holds the welded xyz triples.
+ */
+export function weld(positions, tol, box = boundsOf(positions)) {
+  const nv = Math.floor(positions.length / 3);
+  const map = new Uint32Array(nv);
+  const P = [];
+  const h = 2 * tol, inv = 1 / h, tol2 = tol * tol;     // cells are 2 tol wide, so 2 x 2 x 2 cells cover a ball of radius tol
+  const [ox, oy, oz] = box.min;
+  // cell index -> one number when the grid is small enough to count exactly, otherwise a string
+  const nx = Math.floor((box.max[0] - ox) * inv) + 4, ny = Math.floor((box.max[1] - oy) * inv) + 4, nz = Math.floor((box.max[2] - oz) * inv) + 4;
+  const key = nx * ny * nz < 2 ** 52 ? (ix, iy, iz) => ix + 1 + (iy + 1) * nx + (iz + 1) * nx * ny : (ix, iy, iz) => `${ix},${iy},${iz}`;
+  const head = new Map();                               // cell -> last welded vertex put in it
+  const next = [];                                      // welded vertex -> previous one in the same cell, or -1
+  for (let i = 0; i < nv; i++) {
+    const x = positions[3 * i], y = positions[3 * i + 1], z = positions[3 * i + 2];
+    if (!Number.isFinite(x + y + z)) { map[i] = NONE; continue; }
+    const fx = (x - ox) * inv, fy = (y - oy) * inv, fz = (z - oz) * inv;
+    const ix = Math.floor(fx), iy = Math.floor(fy), iz = Math.floor(fz);
+    // the neighbour on the side of the cell this point is nearer to
+    const jx = fx - ix < 0.5 ? ix - 1 : ix + 1, jy = fy - iy < 0.5 ? iy - 1 : iy + 1, jz = fz - iz < 0.5 ? iz - 1 : iz + 1;
+    const own = key(ix, iy, iz);
+    let id = -1, best = tol2;
+    for (let c = 0; c < 8 && best > 0; c++) {            // own cell first: an exact copy ends the search
+      let v = head.get(c === 0 ? own : key(c & 1 ? jx : ix, c & 2 ? jy : iy, c & 4 ? jz : iz));
+      while (v !== undefined && v >= 0) {
+        const dx = P[3 * v] - x, dy = P[3 * v + 1] - y, dz = P[3 * v + 2] - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= best) { best = d2; id = v; }
+        v = next[v];
+      }
+    }
+    if (id < 0) {
+      id = P.length / 3;
+      P.push(x, y, z);
+      const prev = head.get(own);
+      next.push(prev === undefined ? -1 : prev);
+      head.set(own, id);
+    }
+    map[i] = id;
+  }
+  return { map, P };
+}
 
 /**
  * @param {ArrayLike<number>} positions  xyz triples
@@ -24,34 +95,17 @@ export function analyze(positions, indices, opts = {}) {
   const idx = indices || Uint32Array.from({ length: nv }, (_, i) => i);
 
   // ---- bounds, weld tolerance
-  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  let bad = 0;
-  for (let i = 0; i < nv; i++) {
-    const x = positions[3 * i], y = positions[3 * i + 1], z = positions[3 * i + 2];
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) { bad++; continue; }
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-  }
+  const box = boundsOf(positions);
+  const bad = box.bad;
   if (nv === 0 || bad === nv) {
     return empty(bad);
   }
-  const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1;
-  const tol = opts.weld ?? diag * 2e-5;
-  const inv = 1 / tol;
+  const [minX, minY, minZ] = box.min, [maxX, maxY, maxZ] = box.max;
+  const diag = box.diag || 1;
+  const tol = Math.max(opts.weld ?? defaultWeld(diag), diag * 1e-12);
 
-  // ---- weld by quantised position
-  const map = new Uint32Array(nv);
-  const P = [];
-  const seen = new Map();
-  for (let i = 0; i < nv; i++) {
-    const x = positions[3 * i], y = positions[3 * i + 1], z = positions[3 * i + 2];
-    if (!Number.isFinite(x + y + z)) { map[i] = 0xffffffff; continue; }
-    const key = `${Math.round(x * inv)},${Math.round(y * inv)},${Math.round(z * inv)}`;
-    let id = seen.get(key);
-    if (id === undefined) { id = P.length / 3; seen.set(key, id); P.push(x, y, z); }
-    map[i] = id;
-  }
+  // ---- weld
+  const { map, P } = weld(positions, tol, box);
   const W = P.length / 3;
 
   // ---- triangles (drop degenerate ones), face normals
@@ -87,17 +141,49 @@ export function analyze(positions, indices, opts = {}) {
   }
 
   const cosCrease = Math.cos(crease * DEG);
+  const cosFaint = Math.cos(crease * FAINT * DEG);
   const hard = [];   // [a, b, c0, c1]
   const smooth = [];
+  const faint = [];  // not quite a crease by itself: decided below
+  const seeds = [];  // true creases, as [from, to] pairs
   let open = 0, nonManifold = 0;
   for (const rec of edges.values()) {
     const [a, b, f0, o0, f1, o1, count] = rec;
     if (count === 1) { hard.push(a, b, o0, o0); open++; continue; }
     if (count > 2) nonManifold++;
     const d = fn[3 * f0] * fn[3 * f1] + fn[3 * f0 + 1] * fn[3 * f1 + 1] + fn[3 * f0 + 2] * fn[3 * f1 + 2];
-    if (count > 2 || d < cosCrease) hard.push(a, b, o0, o1);
+    if (count > 2 || d < cosCrease) { hard.push(a, b, o0, o1); seeds.push(a, b); }
+    else if (d < cosFaint) faint.push(a, b, o0, o1);
     else if (d < 0.99999999) smooth.push(a, b, o0, o1); // exactly coplanar neighbours can never form a contour
   }
+
+  // ---- a crease whose angle dips a little under the limit part of the way along is still one crease:
+  // a faint edge joins the hard ones when it carries a hard edge straight on (so a line is not left in pieces)
+  if (faint.length && seeds.length) {
+    const FN = faint.length / 4;
+    const at = new Map();
+    for (let k = 0; k < FN; k++) for (const v of [faint[4 * k], faint[4 * k + 1]]) { if (!at.has(v)) at.set(v, []); at.get(v).push(k); }
+    const taken = new Uint8Array(FN);
+    const cosLine = Math.cos(STRAIGHT * DEG);
+    while (seeds.length) {
+      const b = seeds.pop(), a = seeds.pop();
+      for (const [from, v] of [[a, b], [b, a]]) {
+        const list = at.get(v);
+        if (!list) continue;
+        const ux = P[3 * v] - P[3 * from], uy = P[3 * v + 1] - P[3 * from + 1], uz = P[3 * v + 2] - P[3 * from + 2];
+        for (const k of list) {
+          if (taken[k]) continue;
+          const to = faint[4 * k] === v ? faint[4 * k + 1] : faint[4 * k];
+          const vx = P[3 * to] - P[3 * v], vy = P[3 * to + 1] - P[3 * v + 1], vz = P[3 * to + 2] - P[3 * v + 2];
+          if (ux * vx + uy * vy + uz * vz < cosLine * Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz)) continue;
+          taken[k] = 1;
+          hard.push(faint[4 * k], faint[4 * k + 1], faint[4 * k + 2], faint[4 * k + 3]);
+          seeds.push(v, to);
+        }
+      }
+    }
+    for (let k = 0; k < FN; k++) if (!taken[k]) smooth.push(faint[4 * k], faint[4 * k + 1], faint[4 * k + 2], faint[4 * k + 3]);
+  } else for (let k = 0; k < faint.length; k++) smooth.push(faint[k]);
 
   // ---- chain hard edges into strokes (for dashes and draw-on)
   const HN = hard.length / 4;
