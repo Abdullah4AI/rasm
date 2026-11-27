@@ -1,0 +1,126 @@
+# The figure API
+
+A figure is one ES module with a default export and no imports. The engine validates it and tells you what is
+wrong in plain words; `rasm verify` runs it for real.
+
+## The definition
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `id` | string | required | lowercase letters, digits, dashes: `'desk-lamp'` |
+| `title` | string | from id | one sentence a screen reader says |
+| `style` | name or object | `'ink'` | `ink` `spot` `bits` `duo` `tint` `block` `xray` `dots` `sketch`, or `{ extends, ... }` (see styles.md) |
+| `accent` | `'#rrggbb'` | `'#f5821f'` | the one colour; the style derives every other tone |
+| `theme` | `'auto'` `'light'` `'dark'` | `'auto'` | auto follows the visitor's system setting |
+| `camera` | object | iso | `{ view, azimuth, elevation, zoom }`; views: `iso` `dimetric` `low` `high` `front` `side` `top` |
+| `stage` | object or `false` | grid + footprint | `{ grid: true or step, footprint: true or margin }` |
+| `intro` | name or object | `'assemble'` | `assemble` `trace` `wipe` `pop` `fade` `rise` `none`, or `{ type, dur, stagger, delay, from, dist }` |
+| `duration` | seconds | intro + 2.5 | length of the scripted loop (demo, video) |
+| `fit` | object | | `{ pad: 0.14, include: [[x, y, z], ...] }` points the frame must contain |
+| `build(k)` | function | required | make the parts; may return references, given back as `f.refs` |
+| `states` | object | | named values that events push and springs smooth (motion.md) |
+| `on` | object | | `{ hover(id, s), leave(id, s), click(id, s) }` |
+| `update(f)` | function | hero lifts and dips | pose the parts for time `f.t` |
+| `demo` | array | | scripted pointer steps (motion.md) |
+| `seed` | number | 1 | changes the random-looking detail of styles (digits, grain, pencil wobble) |
+
+Unknown fields are rejected, so a typo cannot hide.
+
+## Space
+
+- **z is up.** The ground is the plane z = 0. x and y lie on the ground.
+- With the default camera the viewer stands at the front-right, above. **Front faces -y. Right faces +x.**
+  The left (-x) and back (+y) sides are hidden. Put the interesting side toward -y or +x; put the hero where
+  the camera sees it.
+- Units are free. Keep the whole object about 4 to 8 units across so the default sizes of marks and fillets feel
+  right. The frame fits the object automatically.
+- Angles are in degrees.
+
+## Parts
+
+`build(k)` creates parts with the kit `k`. Every maker returns a `Part`. There are three kinds:
+
+- **solid**: faces and lines. Faces are painted (by default with the background colour) so near parts hide far ones.
+- **stroke**: lines only (`k.stroke`, `k.outline`, `k.strokes`). Hides nothing.
+- **group**: no geometry (`k.group`, `k.grid`, `k.ringOf`). Moves its children together.
+
+Solids stand on their own origin: a `k.box(2, 1, 3)` spans z 0..3 and is centred in x and y, so `.at(x, y, z)`
+places the centre of its base. Makers that read a shape as a front or side view (`k.prism(shape, depth, { axis:
+'y' | 'x' })`) and flat things (`k.face`, `k.outline`) are centred on the shape's own origin instead; use `.sit()`
+or `.on()` to ground them.
+
+### Placing (build time: sets the rest pose)
+
+| Call | Does |
+|---|---|
+| `.at(x, y, z)` | put the part's origin there (in its parent's space) |
+| `.move(dx, dy, dz)` | shift from where it is |
+| `.on(other, dx = 0, dy = 0)` | stand on top of `other`, centred on it, then shifted. Exact: uses real bounds |
+| `.sit(z = 0)` | lift or lower so the lowest point rests at height z |
+| `.rot(rx, ry, rz)` | rest rotation about x, y, z, in degrees, around the pivot |
+| `.scale(s)` or `.scale(sx, sy, sz)` | rest scale, around the pivot |
+| `.pivot(x, y, z)` | the point, in the part's own space, that rotation and scale use. Put it on the hinge line |
+
+`part.top`, `part.center`, `part.size` and `part.bounds()` read the current world box, so you can compute positions
+from parts already placed: `handle.at(body.center[0], body.bounds().min[1] - 0.1, body.top * 0.6)`.
+
+Order matters for `.on()` and `.sit()`: they read the part's bounds at the moment you call them, so rotate and
+scale first, then place.
+
+### Tree
+
+`k.group(a, b, ...)`, `parent.add(child, ...)`. A child's position is relative to its parent. Rotate or move the
+parent in `update` and the children follow (a lid with a knob; a wheel with spokes).
+`k.grid(nx, ny, dx, dy, (i, j, x, y) => part)` makes a centred grid; each returned part is moved to its cell.
+`k.ringOf(n, (i, angle) => part)` collects parts you place around the vertical axis.
+`part.clone()` copies shape and look (not children) so repeats share geometry.
+
+### Identity and look (build time)
+
+| Call | Does |
+|---|---|
+| `.name('lid')` | unique name; appears in reports and as `f.parts.lid` |
+| `.hero(id = name)` | the part takes the accent look and answers the pointer. Parts sharing an id act as one hero |
+| `.accent()` | accent look without interaction (a status light, a caret) |
+| `.tone(t)` | force every line to one tone: `contour` `crease` `detail` `guide` `accent` `ink` |
+| `.dash(d = 6, gap)` | dashed lines, lengths in CSS px |
+| `.weight(s)` | line width multiplier |
+| `.ghost()` | lines only: no faces, hides nothing (glass, a cage, a guide) |
+| `.fillWith(mode)` | `'auto'` (style decides) `'plate'` `'none'` `'ink'` `'accent'` or `'#rrggbb'` |
+| `.pattern(false or { band: [z0, z1], cell, density })` | wall print in styles that have one (`bits`) |
+| `.intro(type or { type, delay, dur, from, dist })` | this part (with its children) enters its own way |
+| `.hide()` | invisible in the rest pose; show it from `update` with a state |
+
+Leave colour alone unless there is a reason. `fillWith('#...')` freezes one colour into every style and theme,
+which is how figures end up invisible on a dark page.
+
+### Moving (frame time: inside `update`, added to the rest pose for that frame only)
+
+| Call | Does |
+|---|---|
+| `.offset(dx, dy, dz)` | move |
+| `.turn(rx, ry, rz)` | rotate about the pivot, degrees |
+| `.grow(s)` or `.grow(sx, sy, sz)` | scale about the pivot |
+| `.alpha(a)` | 0..1 opacity; at 0 the part is gone and hides nothing |
+| `.draw(p)` | 0..1 draw-on: strokes draw along their length, solids wipe across |
+
+Every frame starts again from the rest pose, so `update` must be a pure function of `f`: no counters, no variables
+that remember the last frame. That is what makes a frame reproducible for capture and verification.
+
+## The frame
+
+The camera frames the rest pose with 14% padding. Two things can put a part outside it:
+
+- a move in `update` that travels beyond the rest silhouette: add the far point,
+  `fit: { include: [[x, y, z]] }`, in world coordinates;
+- an intro `from` direction with a long `dist`.
+
+`rasm verify` samples the whole timeline, the demo and a turned camera, and names the part and the edge.
+
+`camera.zoom` scales the framing (above 1 is closer). `camera.azimuth` turns the view around the vertical axis
+(default -45: front-right), `camera.elevation` raises it (default 35.26).
+
+## Errors
+
+Mistakes fail early with a message that starts with `rasm:` and says what to change, for example
+`rasm: two parts are both named "leg". Names must be unique.` Read it, fix that line, run verify again.

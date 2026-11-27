@@ -237,54 +237,56 @@ export class Figure {
 
   /** Frame the rest pose (plus fit.include points) with padding, for the rest camera angle. */
   fit() {
-    const saved = { ...this.orbit };
-    this.orbit.az = 0; this.orbit.el = 0;
-    const { right, up } = this.cameraBasis();
-    this.orbit = saved;
     for (const p of this.allParts) { p.resetFrame(); p.sync(); }
     this.root.node.updateWorldMatrix(true, true);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    // every point of the rest pose, kept so a turned view can be framed without touching the animated pose
+    const pts = [];
+    this.root.eachPoint((x, y, z) => { pts.push(x, y, z); }, { skipGuides: true });
+    for (const p of this.def.fit?.include || []) pts.push(p[0], p[1], p[2]);
+    this.fitPoints = Float32Array.from(pts);
     const b = this.measure();
-    this.root.eachPoint((x, y, z) => {
-      const px = x * right.x + y * right.y + z * right.z, py = x * up.x + y * up.y + z * up.z;
-      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
-    }, { skipGuides: true });
-    for (const p of this.def.fit?.include || []) {
-      const px = p[0] * right.x + p[1] * right.y + p[2] * right.z, py = p[0] * up.x + p[1] * up.y + p[2] * up.z;
-      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
-    }
-    const pad = this.def.fit?.pad ?? 0.14;
-    const w = (x1 - x0) || 1, h = (y1 - y0) || 1;
-    const aspect = this.pipe.cssW / this.pipe.cssH;
-    const viewH = Math.max(h, w / aspect) * (1 + 2 * pad);
-    const centre = new Vector3().addScaledVector(right, (x0 + x1) / 2).addScaledVector(up, (y0 + y1) / 2);
-    // depth: put the look-at point at the middle of the bounds along the view direction
-    const mid = new Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
-    const { dir } = this.cameraBasis();
-    centre.addScaledVector(dir, mid.dot(dir));
-    this.fitTarget = { viewH, centre, radius: Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 2.5 + this.extent * 6 };
-  }
-
-  placeCamera() {
-    if (!this.fitTarget) this.fit();
-    const { viewH, centre, radius } = this.fitTarget;
-    const zoom = this.baseZoom * this.orbit.zoom;
-    const h = viewH / zoom, w = h * (this.pipe.cssW / this.pipe.cssH);
-    const cam = this.camera;
-    cam.left = -w / 2; cam.right = w / 2; cam.top = h / 2; cam.bottom = -h / 2;
-    cam.near = 0.01; cam.far = radius * 2;
-    // The rest view frames `centre`. While the hand turns the camera it pivots about the middle of the figure,
-    // keeping the same framing offset in the view plane.
-    const b = this.restBounds;
-    const mid = new Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
-    const now = this.cameraBasis();
     const saved = this.orbit;
     this.orbit = { ...saved, az: 0, el: 0 };
     const rest = this.cameraBasis();
     this.orbit = saved;
-    const offset = new Vector3().subVectors(centre, mid);
-    const target = new Vector3().copy(mid).addScaledVector(now.right, offset.dot(rest.right)).addScaledVector(now.up, offset.dot(rest.up));
-    cam.position.copy(target).addScaledVector(now.dir, radius);
+    const e = this.extents(rest);
+    const pad = this.def.fit?.pad ?? 0.14;
+    const aspect = this.pipe.cssW / this.pipe.cssH;
+    this.fitTarget = {
+      pad, viewH: Math.max(e.h, e.w / aspect) * (1 + 2 * pad),
+      radius: Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 2.5 + this.extent * 6,
+    };
+  }
+
+  /** Extents of the rest pose as seen along a camera basis: centre (cx, cy) and size (w, h) in the view plane. */
+  extents(B) {
+    const P = this.fitPoints;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < P.length; i += 3) {
+      const px = P[i] * B.right.x + P[i + 1] * B.right.y + P[i + 2] * B.right.z;
+      const py = P[i] * B.up.x + P[i + 1] * B.up.y + P[i + 2] * B.up.z;
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+    }
+    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: (x1 - x0) || 1, h: (y1 - y0) || 1 };
+  }
+
+  placeCamera() {
+    if (!this.fitTarget) this.fit();
+    const { viewH, radius, pad } = this.fitTarget;
+    const zoom = this.baseZoom * this.orbit.zoom;
+    const aspect = this.pipe.cssW / this.pipe.cssH;
+    // Frame the rest pose from wherever the camera is now. A long or flat object is wider from some angles than
+    // from the rest angle, so a turned view pulls back just enough (never pushes in) and stays centred.
+    const B = this.cameraBasis();
+    const e = this.extents(B);
+    const h = Math.max(viewH, Math.max(e.h, e.w / aspect) * (1 + 2 * pad)) / zoom, w = h * aspect;
+    const cam = this.camera;
+    cam.left = -w / 2; cam.right = w / 2; cam.top = h / 2; cam.bottom = -h / 2;
+    cam.near = 0.01; cam.far = radius * 2;
+    const b = this.restBounds;
+    const mid = new Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
+    const target = new Vector3().addScaledVector(B.right, e.cx).addScaledVector(B.up, e.cy).addScaledVector(B.dir, mid.dot(B.dir));
+    cam.position.copy(target).addScaledVector(B.dir, radius);
     cam.lookAt(target);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld(true);
