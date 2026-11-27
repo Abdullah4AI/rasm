@@ -50,14 +50,14 @@ cp -R rasm/skills/rasm ~/.claude/skills/rasm
 ```bash
 node skills/rasm/scripts/rasm.mjs doctor              # يفحص Node والمتصفح و WebGL و ffmpeg
 node skills/rasm/scripts/rasm.mjs new my-figure       # ينشئ figure.js و index.html ونسخة من المحرّك
-node skills/rasm/scripts/rasm.mjs verify my-figure    # ست مراحل، ويكتب my-figure/.rasm/verify/sheet.png
+node skills/rasm/scripts/rasm.mjs verify my-figure    # كل الفحوص، ويكتب my-figure/.rasm/verify/sheet.png
 node skills/rasm/scripts/rasm.mjs serve my-figure     # افتح العنوان المطبوع، وأوقفه بـ Ctrl+C
 ```
 
 الشكل الجديد لوحة صغيرة فيها زرّ ضغط، وهو ينجح في التدقيق كما هو:
 
 ```text
-rasm verify  my-figure   PASS   28 ok, 0 warnings, 0 failures   8.2s
+rasm verify  my-figure   PASS   39 ok, 0 warnings, 0 failures   8s
 ```
 
 عدِّل `my-figure/figure.js` ثم أعد التدقيق وانظر إلى لوحة المعاينة التي يكتبها. وبعد النجاح صدِّر:
@@ -79,7 +79,7 @@ node skills/rasm/scripts/rasm.mjs video my-figure -o my-figure/demo.mp4 --size 1
 التقاط الإطار ومقارنته.
 
 **المدقِّق** (`rasm verify`) هو سبب وجود المهارة. الوكيل الذي لا يرى ناتجه قد يعلن النجاح ولوحته فارغة. لذلك
-يفتح المدقِّق الشكل كما يفتحه الزائر، ويفحصه في ست مراحل تبدأ بالأرخص:
+يفتح المدقِّق الشكل كما يفتحه الزائر، ويفحصه في ثماني مراحل تبدأ بالأرخص:
 
 | المرحلة | ماذا تفحص |
 | --- | --- |
@@ -87,8 +87,10 @@ node skills/rasm/scripts/rasm.mjs video my-figure -o my-figure/demo.mp4 --size 1
 | 2. load | يفتح الشكل في المتصفح ويقرأ أخطاء الطرفية وكل الطلبات |
 | 3. structure | عدد الأجزاء، وأن الجزء البطل يمكن الوصول إليه، وسلامة المجسمات، وكلفة الإطار |
 | 4. frames | يجمّد الزمن عند لحظات مختارة ويقيس البكسلات: هل رُسم شيء؟ هل تبقى الأجزاء داخل الإطار؟ هل يعطي الزمن نفسه الصورة نفسها؟ |
-| 5. looks | كل نمط، فاتحًا وداكنًا |
-| 6. interaction | فأرة حقيقية: مرور ونقر ومغادرة وسحب، ثم لوحة المفاتيح، وتقليل الحركة، وشاشة بحجم الهاتف |
+| 5. demo | العرض المكتوب: كل خطوة صحيحة ويمكن تشغيلها، ولا شيء يخرج من الإطار، والصورة تتغيّر فعلًا |
+| 6. audit | يُبعد الكاميرا ويعدّ البكسلات المرسومة خارج الإطار، ليقارن ما يقوله المحرّك بما على الشاشة |
+| 7. looks | كل نمط، فاتحًا وداكنًا |
+| 8. interaction | فأرة حقيقية: مرور ونقر ومغادرة وسحب، ثم لوحة المفاتيح، وتقليل الحركة، وشاشة بحجم الهاتف |
 
 كل ملاحظة تذكر المتوقَّع والمَقيس والموضع وطريقة الإصلاح. والمدقِّق يحمّل دائمًا نسخة المحرّك التابعة للمهارة
 ويجري حساباته خارج الصفحة، فلا يستطيع الشكل أن ينجح بتغيير المحرّك. رمز الخروج 0 عند النجاح و1 عند الفشل.
@@ -129,7 +131,7 @@ node skills/rasm/scripts/rasm.mjs video my-figure -o my-figure/demo.mp4 --size 1
 | الأمر | ماذا يفعل |
 | --- | --- |
 | `rasm new <dir>` | يبدأ شكلًا من القالب |
-| `rasm verify <dir>` | يشغّل المراحل الست. الخيار `--all examples` يدقّق كل الأشكال في مجلد |
+| `rasm verify <dir>` | يشغّل كل المراحل. الخيار `--all examples` يدقّق كل الأشكال في مجلد، و`--quick` يتخطى مرحلة التفاعل |
 | `rasm shot <dir> -o out.png` | صورة ثابتة واحدة، ومعها `--transparent` لخلفية شفافة |
 | `rasm sheet <dir> -o sheet.png` | كل الأنماط في صورة واحدة |
 | `rasm video <dir> -o out.mp4` | العرض المكتوب فيديو بصيغة mp4 أو webm أو mov أو gif، أو سلسلة صور PNG |

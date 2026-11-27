@@ -57,7 +57,7 @@ The new figure passes \`rasm verify\` as it is. Edit figure.js, then verify agai
   --verbose           say which stage is running, on stderr
   -o <folder>         where the frames and report.json go (default: <dir>/.rasm/verify). One figure only.
 
-Six stages, cheapest first: lint, load, structure, frames, looks, interaction.
+Eight stages, cheapest first: lint, load, structure, frames, demo, audit, looks, interaction.
 Writes sheet.png (look at it) and report.json, and a stamp next to the figure: rasm.verify.json.
 Exit code 0 when every figure passes, 1 when a check fails, 2 when the tool itself could not run.`,
   },

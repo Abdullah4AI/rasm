@@ -51,14 +51,14 @@ From a clone of this repository:
 ```bash
 node skills/rasm/scripts/rasm.mjs doctor              # Node, browser, WebGL, ffmpeg
 node skills/rasm/scripts/rasm.mjs new my-figure       # figure.js + index.html + the engine
-node skills/rasm/scripts/rasm.mjs verify my-figure    # six stages; writes my-figure/.rasm/verify/sheet.png
+node skills/rasm/scripts/rasm.mjs verify my-figure    # every check; writes my-figure/.rasm/verify/sheet.png
 node skills/rasm/scripts/rasm.mjs serve my-figure     # open the printed address; Ctrl+C to stop
 ```
 
 The new figure is a small console with a push button, and it passes as it is:
 
 ```text
-rasm verify  my-figure   PASS   28 ok, 0 warnings, 0 failures   8.2s
+rasm verify  my-figure   PASS   39 ok, 0 warnings, 0 failures   8s
 ```
 
 Now edit `my-figure/figure.js`, run `verify` again, and look at the sheet it writes. When it passes, export:
@@ -108,16 +108,18 @@ for demos. Time is a number: `seek(t)` draws exactly the frame for second `t`, a
 
 **The verifier** (`rasm verify`) is the reason the skill exists. An agent that cannot see its output will
 report success on a blank canvas. So the verifier loads the figure the way a visitor would and checks it in
-six stages, cheapest first, so a broken file fails in milliseconds:
+eight stages, cheapest first, so a broken file fails in milliseconds:
 
 | Stage | What it checks | Why |
 | --- | --- | --- |
 | 1. lint | The source: a default export, no imports, no wall clock or randomness, no network, no page access | Fails before a browser starts; keeps figures portable and repeatable |
 | 2. load | Opens the figure in the browser; reads the console and every request | A thrown error or a missing file is the most common failure |
 | 3. structure | Number of parts, a reachable hero, empty or open solids, the cost of a frame | Catches placeholders, hidden heroes and figures too heavy for a page |
-| 4. frames | Freezes the clock at chosen times and measures pixels: is anything drawn, is every part inside the frame for the whole timeline, does the same time give the same pixels, does the demo change the picture | Blank, cropped and non-repeatable drawings are caught by measurement, not by trust |
-| 5. looks | Every style, in light and dark | A figure must hold up in all of them |
-| 6. interaction | A real mouse: hover, click, leave, drag to turn; the keyboard; reduced motion; a phone-sized viewport | The hero has to answer, and the page has to stay usable |
+| 4. frames | Freezes the clock at chosen times and measures pixels: is anything drawn, is every part inside the frame for the whole timeline, does the same time give the same pixels | Blank, cropped and non-repeatable drawings are caught by measurement, not by trust |
+| 5. demo | The scripted pointer: every step is valid and can play, nothing leaves the frame, and the picture really changes | A video of a demo that does nothing is a blank video |
+| 6. audit | Pulls the camera back and counts pixels drawn outside the frame | Cross-checks what the engine reports with what is actually on screen |
+| 7. looks | Every style, in light and dark | A figure must hold up in all of them |
+| 8. interaction | A real mouse: hover, click, leave, drag to turn; the keyboard; reduced motion; a phone-sized viewport | The hero has to answer, and the page has to stay usable |
 
 Every finding says what was expected, what was measured, where, and how to fix it. The verifier always loads
 the skill's own copy of the engine and does its pixel maths in Node, so a figure cannot pass by changing the
@@ -162,7 +164,7 @@ See one live: `node skills/rasm/scripts/rasm.mjs serve examples/retro-terminal`.
 | Command | What it does |
 | --- | --- |
 | `rasm new <dir>` | Start a figure from the template. `--engine ../rasm` shares one engine folder between figures. |
-| `rasm verify <dir>` | Run the six stages. `--all examples` verifies every figure in a folder; `--quick` skips stage 6. |
+| `rasm verify <dir>` | Run every stage. `--all examples` verifies every figure in a folder; `--quick` skips the interaction stage. |
 | `rasm shot <dir> -o out.png` | One still. `--t`, `--size`, `--dpr`, `--style`, `--theme`, `--accent`, `--transparent`. |
 | `rasm sheet <dir> -o sheet.png` | Every style in light and dark on one picture. |
 | `rasm video <dir> -o out.mp4` | The scripted demo as mp4, webm, mov or gif, or as a PNG sequence with `--frames`. |
