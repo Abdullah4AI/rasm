@@ -143,6 +143,22 @@ function unhook() {
   for (const s of SIGNALS) { try { process.off(s, onSignal); } catch { /* not on this platform */ } }
 }
 
+/** True for the name of a WebGL renderer that draws in software (no GPU: servers, containers, CI). Correct, but many times slower. */
+export const isSoftwareRenderer = (name) => /swiftshader|llvmpipe|softpipe|software/i.test(String(name || ''));
+
+/**
+ * What this machine's browser draws WebGL with: { name, software }, or { name: null } when it has no WebGL2.
+ * Starts a browser for a moment; tools that time things use it to know how patient to be.
+ */
+export async function renderer() {
+  const b = await launch();
+  try {
+    const page = await b.newPage({ width: 64, height: 64 });
+    const name = await page.webgl();
+    return { name, software: isSoftwareRenderer(name) };
+  } finally { await b.close(); }
+}
+
 /** Number of browsers this process still has open (0 after every session is closed). */
 export const liveBrowsers = () => live.size;
 

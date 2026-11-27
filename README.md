@@ -227,7 +227,10 @@ The skill was built the way it asks agents to work: nothing is called done until
   still and asked "what object is this?". All fourteen answers named the object (six for the coffee pot, six
   for the bicycle, one each for the rocket and the excavator).
 - **Every example in the documents runs.** The test suite extracts each complete figure from `SKILL.md`, the
-  references and this file, and runs it in a real browser.
+  references and this file, and runs it in a real browser; the recipes must pass the verifier with no warning.
+- **With and without a GPU.** The whole suite and every example were also run with the browser drawing in
+  software, which is how servers and CI draw. That run found a real fault (the verifier drew dozens of frames
+  it only needed to measure, and timed out), now fixed.
 
 What has not been tested is listed under the limits below.
 
@@ -240,7 +243,14 @@ What has not been tested is listed under the limits below.
 - **One WebGL context per figure.** Browsers cap the live WebGL contexts on a page (about 16 in desktop
   Chrome, fewer on phones), so a page of many figures needs lazy mounting, or stills for most of them.
 - **Line illustration, not rendering.** No textures, no lighting model, no shadows; faces are flat tones.
+- **The line where two parts meet is found on screen**, not modelled. It is thinner than a real edge and can
+  break up in a very small picture. Parts that almost touch speckle: overlap them clearly or leave a gap.
+- **Marks on curved surfaces are done by hand.** Nothing projects a drawing onto a curved body; a line round
+  a turned shape goes into its profile, and no 2D union or difference of shapes exists yet.
+- **The pointer hits painted faces.** A hero must be a solid; there is no invisible click area.
 - **The verifier needs a local browser.** It cannot run where no Chromium-family browser can start.
+- **Without a GPU everything works, slowly.** Where the browser draws in software (servers, containers, CI)
+  the full verifier takes 20 to 50 seconds a figure instead of 5 to 12.
 - **Video capture is frame by frame**: about 12 frames a second at 1080 x 1920 on the Mac it was measured
   on, slower for larger frames and on slower machines. GIFs are limited to small sizes on purpose.
 - **Young code.** The engine is version 0.1.0. The command line is tested on macOS; the Linux run in CI has

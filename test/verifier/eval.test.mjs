@@ -6,6 +6,11 @@
 //   RASM_EVAL_CONCURRENCY=1   figures verified at once (default 4; each one launches its own browser)
 //   RASM_EVAL_REPEAT=3        also run every control that many times and require identical checks and measurements
 //   RASM_EVAL_ONLY=name,name  run only these figures
+//   RASM_EVAL_FULL=1          run every figure even where the browser draws in software
+//
+// Where the browser draws in software (no GPU: most servers and CI runners) one figure takes several times longer,
+// so by default only a sample is run there (2 controls and every fifth fixture), two at a time and with a far
+// longer limit. The numbers quoted in the documents (48 of 50, 0 of 9) are from full runs on a machine with a GPU.
 
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,17 +19,22 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { verify } from '../../skills/rasm/scripts/lib/verify.mjs';
-import { liveBrowsers } from '../../skills/rasm/scripts/lib/cdp.mjs';
+import { liveBrowsers, renderer, findChrome } from '../../skills/rasm/scripts/lib/cdp.mjs';
 import { FIXTURES, render } from './make-fixtures.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const key = JSON.parse(readFileSync(join(HERE, 'answer-key.json'), 'utf8'));
 const OUT = mkdtempSync(join(tmpdir(), 'rasm-eval-'));
-const concurrency = Math.max(1, parseInt(process.env.RASM_EVAL_CONCURRENCY || '4', 10));
+const drawing = findChrome() ? await renderer().catch(() => ({ name: null, software: false })) : { name: null, software: false };
+const sampled = drawing.software && !process.env.RASM_EVAL_FULL && !process.env.RASM_EVAL_ONLY;
+const concurrency = Math.max(1, parseInt(process.env.RASM_EVAL_CONCURRENCY || (drawing.software ? '2' : '4'), 10));
 const repeat = Math.max(0, parseInt(process.env.RASM_EVAL_REPEAT || '0', 10));
-const only = process.env.RASM_EVAL_ONLY ? process.env.RASM_EVAL_ONLY.split(',') : null;
+const only = process.env.RASM_EVAL_ONLY ? process.env.RASM_EVAL_ONLY.split(',') : sampled
+  ? [...key.controls.slice(0, 2), ...Object.keys(key.fixtures).filter((_, i) => i % 5 === 0)]
+  : null;
 const wanted = (name) => !only || only.includes(name);
-const MAX_SECONDS = 30;         // a hard stop for a runaway figure; the table reports the real numbers against the 15 s target
+// a hard stop for a runaway figure; the table reports the real numbers against the 15 s target (with a GPU)
+const MAX_SECONDS = drawing.software ? 600 : 30;
 
 const rows = [];                // { kind, name, expected, got, ok, seconds, note }
 const failedIds = (report) => report.checks.filter((c) => c.status === 'fail').map((c) => c.id);
@@ -107,12 +117,13 @@ after(() => {
   if (fx.length) lines.push(`Recall on seeded defects: ${fx.filter((r) => r.ok).length}/${fx.length} (${((100 * fx.filter((r) => r.ok).length) / fx.length).toFixed(1)}%)${fx.some((r) => r.note === 'known miss') ? `, ${fx.filter((r) => r.note === 'known miss').length} of the misses documented in the answer key` : ''}`);
   if (ct.length) lines.push(`False failures on controls: ${ct.filter((r) => !r.ok).length}/${ct.length}`);
   if (rows.length) lines.push(`Seconds per figure (${concurrency} at a time): controls median ${med(full).toFixed(1)}, max ${(full[full.length - 1] || 0).toFixed(1)}; all figures median ${med(secs).toFixed(1)}, max ${secs[secs.length - 1].toFixed(1)}; target under 15`);
+  if (sampled) lines.push(`A sample: this browser draws in software (${drawing.name}), where a figure takes several times longer. RASM_EVAL_FULL=1 runs every figure.`);
   lines.push(`Browsers still open: ${liveBrowsers()}`);
   console.log(lines.join('\n'));
   rmSync(OUT, { recursive: true, force: true });
 });
 
-test('verifying leaves nothing behind in the figure folders', { skip: !!only }, () => {
+test('verifying leaves nothing behind in the figure folders', { skip: !!process.env.RASM_EVAL_ONLY }, () => {
   // registered last; node:test runs top-level tests in order, so the eval above has finished
   for (const kind of ['control', 'fixtures']) for (const d of readdirSync(join(HERE, kind))) {
     assert.ok(!existsSync(join(HERE, kind, d, 'rasm.verify.json')), `${kind}/${d}/rasm.verify.json was written although stamp was false`);
