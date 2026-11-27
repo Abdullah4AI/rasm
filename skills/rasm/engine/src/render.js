@@ -48,7 +48,7 @@ uniform sampler2D uScene;
 uniform sampler2D uGlow;
 uniform vec2 uRes;            // device px
 uniform float uDpr;
-uniform vec3 uGlowParams;     // strength, additive (1) or tint (0), unused
+uniform vec3 uGlowParams;     // strength, additive (1) or blend toward the glow colour (0), unused
 uniform vec2 uGrain;          // amount, seed
 uniform float uVignette;
 uniform vec3 uPlate;
@@ -72,27 +72,37 @@ void main() {
     alpha = scene.a;
     float g = uGlowParams.x;
     if (g > 0.0) {
-      // additive glow lights the dark plate only: bright pixels (the accent part itself, the lines) keep their colour
-      if (uGlowParams.y > 0.5) g *= 1.0 - smoothstep(0.16, 0.5, dot(col, vec3(0.299, 0.587, 0.114)));
-      if (uGlowParams.y > 0.5) { col += glow.rgb * g; alpha = max(alpha, min(1.0, glow.a * g)); }
-      else { float a = clamp(glow.a * g, 0.0, 1.0); col = col * (1.0 - a) + glow.rgb / max(glow.a, 1e-4) * a; alpha = max(alpha, a); }
+      // The glow lands on the plate and on faces painted in the plate colour. A pixel that is already something else
+      // (the accent part itself, a line) keeps its colour, so the hero is never bleached and neutral lines stay neutral.
+      float keep = 1.0 - smoothstep(0.05, 0.22, length(col - uPlate * alpha));
+      if (uGlowParams.y > 0.5) { col += glow.rgb * g * keep; alpha = max(alpha, min(1.0, glow.a * g * keep)); }
+      else { float a = clamp(glow.a * g, 0.0, 1.0) * keep; col = col * (1.0 - a) + glow.rgb / max(glow.a, 1e-4) * a; alpha = max(alpha, a); }
     }
   } else {
-    // dot matrix: one dot per cell, sized by how far the cell is from the plate colour
+    // Dot matrix: one dot per cell. The cell is averaged (4 x 4 taps), not point-sampled, so a thin line always
+    // leaves its share of tone in every cell it crosses: outlines stay whole and busy areas become an even mass.
     float cell = uDots.x * uDpr;
     vec2 px = vUv * uRes;
     vec2 id = floor(px / cell);
     vec2 centre = (id + 0.5) * cell;
-    vec4 s = texture2D(uScene, centre / uRes);
+    vec3 far = dot(uPlate, vec3(0.3333)) > 0.5 ? vec3(0.0) : vec3(1.0);
+    float span = max(length(far - uPlate), 1e-3);
+    float diff = 0.0;
+    for (int j = 0; j < 4; j++) {
+      for (int i = 0; i < 4; i++) {
+        vec4 s = texture2D(uScene, (id + (vec2(float(i), float(j)) + 0.5) / 4.0) * cell / uRes);
+        diff += clamp(length(s.rgb - uPlate) / span, 0.0, 1.0);
+      }
+    }
+    diff /= 16.0;
     vec4 gl = texture2D(uGlow, centre / uRes);
-    float diff = clamp(length(s.rgb - uPlate) * 1.25, 0.0, 1.0) * s.a;
     float swell = 0.0;
     if (uPointer.z > 0.0) swell = 1.0 - smoothstep(0.0, uPointer.z * uDpr, length(centre - uPointer.xy));
     float tone = pow(diff, uDots.w);
     float r = mix(uDots.y, uDots.z, clamp(tone + swell * 0.35, 0.0, 1.0)) * cell;
     float d = length(px - centre);
     float dot_ = 1.0 - smoothstep(r - 0.6, r + 0.6, d);
-    float accent = smoothstep(0.08, 0.3, gl.a);
+    float accent = smoothstep(0.36, 0.44, gl.a);
     vec3 ink = mix(uDotInk, uDotAccent, accent);
     col = mix(uPlate, ink, dot_);
     alpha = mix(uPlateAlpha, 1.0, dot_);
@@ -145,6 +155,9 @@ export class Pipeline {
     this.glowB = new WebGLRenderTarget(1, 1, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
 
     this.depthMaterial = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
+    // The glow pass draws the accent parts again over a depth pre-pass. Its occluders sit a little further back,
+    // so an accent part always wins against its own depth and is still hidden by anything truly in front.
+    this.glowDepthMaterial = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 8 });
     this.fsCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.blur = fullscreen(BLUR_FRAG, { uTex: { value: null }, uStep: { value: new Vector2() } });
     this.present = fullscreen(PRESENT_FRAG, {
@@ -222,7 +235,7 @@ export class Pipeline {
       gl.setClearColor(0x000000, 0);
       gl.clear(true, true, false);
       camera.layers.set(LAYER.fill);
-      scene.overrideMaterial = this.depthMaterial;
+      scene.overrideMaterial = this.glowDepthMaterial;
       gl.render(scene, camera);
       scene.overrideMaterial = null;
       camera.layers.set(LAYER.glow);
@@ -268,7 +281,7 @@ export class Pipeline {
   dispose() {
     for (const rt of [this.depthRT, this.sceneRT, this.glowMask, this.glowA, this.glowB]) rt.dispose();
     this.seams.dispose();
-    this.depthMaterial.dispose(); this.blur.material.dispose(); this.present.material.dispose();
+    this.depthMaterial.dispose(); this.glowDepthMaterial.dispose(); this.blur.material.dispose(); this.present.material.dispose();
     this.gl.dispose();
   }
 }
