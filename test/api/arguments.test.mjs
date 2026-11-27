@@ -95,3 +95,18 @@ test('f.hover, f.press, f.on and f.clicks refuse anything that is not the id of 
     assert.match(await ask('f.heroKey("hover", 3)'), /^rasm: f\.hover\(3\): there is no hero 3/);
   });
 });
+
+test('f.since(id) counts the seconds since the hero was last clicked, and takes only the id of a hero', { skip }, async () => {
+  const source = FIGURE("f.refs.knob.offset(0, 0, Math.min(1, f.since('knob')));").replace("update(f)", "demo: [{ at: 2, click: 'knob' }, { at: 4, click: 'knob' }],\n  duration: 8,\n  update(f)");
+  await withFigure(source, async (s, loaded) => {
+    assert.ok(loaded.ok, loaded.error);
+    const lift = async (t) => { await s.seek(t); return Math.round((await s.fig('f.named.get("knob")._d.z')) * 1000) / 1000; };
+    assert.equal(await lift(1), 1, 'before the first click: Infinity, here capped at 1');
+    assert.equal(await lift(2.25), 0.25);
+    assert.equal(await lift(3.5), 1);
+    assert.equal(await lift(4.5), 0.5, 'the latest click counts');
+    assert.equal(await lift(2.25), 0.25, 'seeking back reads the click before');
+    assert.equal((await s.inspect()).error, null);
+    assert.match(await s.fig('(() => { try { f.heroKey("since", undefined); } catch (e) { return e.message; } })()'), /^rasm: f\.since\(\) needs the id of a hero, as in f\.since\("knob"\)/);
+  }, { params: { t: 0, demo: 1 } });
+});

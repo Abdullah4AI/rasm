@@ -748,6 +748,8 @@ export class Figure {
       s: values, parts: Object.fromEntries(this.named), refs: this.refs,
       hover: (id) => values[`hover:${this.heroKey('hover', id)}`], press: (id) => values[`press:${this.heroKey('press', id)}`],
       clicks: (id) => Math.round(values[`clicks:${this.heroKey('clicks', id)}`]), on: (id) => values[`on:${this.heroKey('on', id)}`],
+      // seconds since the hero was last clicked (Infinity before the first click): the clock of a one-shot sequence
+      since: (id) => this.states.since(`clicks:${this.heroKey('since', id)}`, t),
       ramp, pulse, clamp, lerp, ease: EASE,
     };
     for (const p of this.allParts) p.resetFrame();
@@ -852,7 +854,7 @@ export class Figure {
   }
 
   /**
-   * The id that f.hover / f.press / f.on / f.clicks was asked about, if it is a hero of this figure. Anything else
+   * The id that f.hover / f.press / f.on / f.clicks / f.since was asked about, if it is a hero of this figure. Anything else
    * (no id, a misspelt id, a part) would read 0 for ever and leave the figure dead without a word.
    */
   heroKey(call, id) {
