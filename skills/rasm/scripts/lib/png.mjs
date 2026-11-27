@@ -7,28 +7,38 @@ const SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /** @returns {{ width:number, height:number, data:Uint8Array }} RGBA, 4 bytes per pixel */
 export function decodePng(buf) {
+  if (!Buffer.isBuffer(buf)) buf = Buffer.from(buf);
   if (buf.length < 8 || !buf.subarray(0, 8).equals(SIG)) throw new Error('Not a PNG file.');
-  let pos = 8, width = 0, height = 0, depth = 0, type = 0, interlace = 0;
+  let pos = 8, width = 0, height = 0, depth = 0, type = 0, interlace = 0, header = false, ended = false;
   const idat = [];
   while (pos < buf.length) {
+    if (pos + 12 > buf.length) throw new Error('Truncated PNG: a chunk header is cut off.');
     const len = buf.readUInt32BE(pos);
+    if (pos + 12 + len > buf.length) throw new Error('Truncated PNG: a chunk is longer than the file.');
     const name = buf.toString('latin1', pos + 4, pos + 8);
     const body = buf.subarray(pos + 8, pos + 8 + len);
-    if (name === 'IHDR') { width = body.readUInt32BE(0); height = body.readUInt32BE(4); depth = body[8]; type = body[9]; interlace = body[12]; }
-    else if (name === 'IDAT') idat.push(body);
-    else if (name === 'IEND') break;
+    if (name === 'IHDR') {
+      if (len < 13) throw new Error('Broken PNG: the IHDR chunk is too short.');
+      width = body.readUInt32BE(0); height = body.readUInt32BE(4); depth = body[8]; type = body[9]; interlace = body[12]; header = true;
+    } else if (name === 'IDAT') idat.push(body);
+    else if (name === 'IEND') { ended = true; break; }
     pos += 12 + len;
   }
+  if (!header) throw new Error('Broken PNG: no IHDR chunk.');
+  if (!ended) throw new Error('Truncated PNG: no IEND chunk.');
+  if (width < 1 || height < 1) throw new Error(`Broken PNG: size ${width} x ${height}.`);
   if (depth !== 8 || interlace !== 0 || ![0, 2, 4, 6].includes(type)) throw new Error(`Unsupported PNG (bit depth ${depth}, colour type ${type}, interlace ${interlace}).`);
   const ch = { 0: 1, 2: 3, 4: 2, 6: 4 }[type];
   const raw = inflateSync(Buffer.concat(idat));
   const stride = width * ch;
+  if (raw.length < (stride + 1) * height) throw new Error(`Broken PNG: ${raw.length} bytes of pixel data, ${(stride + 1) * height} needed for ${width} x ${height}.`);
   const out = new Uint8Array(width * height * 4);
   const prev = new Uint8Array(stride);
   const line = new Uint8Array(stride);
   for (let y = 0; y < height; y++) {
     const off = y * (stride + 1);
     const filter = raw[off];
+    if (filter > 4) throw new Error(`Broken PNG: row ${y} uses filter ${filter}.`);
     for (let x = 0; x < stride; x++) {
       const v = raw[off + 1 + x];
       const a = x >= ch ? line[x - ch] : 0, b = prev[x], c = x >= ch ? prev[x - ch] : 0;
@@ -63,6 +73,9 @@ function chunk(name, body) {
 
 /** Encode RGBA pixels as a PNG. */
 export function encodePng({ width, height, data }) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) throw new Error(`encodePng: size must be whole numbers of at least 1, got ${width} x ${height}.`);
+  if (!data || data.length !== width * height * 4) throw new Error(`encodePng: expected ${width * height * 4} bytes of RGBA for ${width} x ${height}, got ${data ? data.length : 'none'}.`);
+  if (!ArrayBuffer.isView(data)) data = Uint8Array.from(data);
   const raw = Buffer.alloc((width * 4 + 1) * height);
   for (let y = 0; y < height; y++) Buffer.from(data.buffer, data.byteOffset + y * width * 4, width * 4).copy(raw, y * (width * 4 + 1) + 1);
   const ihdr = Buffer.alloc(13);
