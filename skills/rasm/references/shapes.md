@@ -1,6 +1,7 @@
 # Shapes and solids
 
-Which maker to reach for inside `build(k)`. Every code line on this page is run by `test/geometry/docs.test.mjs`.
+Which maker to reach for inside `build(k)`. Every code line on this page is run by the project's test suite, so
+what it shows is what the engine does.
 
 Conventions: z is up, the ground is z = 0, the front of the scene is -y, the right is +x. Angles are in degrees.
 Sizes are in scene units; a figure a few units across frames well. A maker returns one of three things:
@@ -255,8 +256,8 @@ k.mesh(k.geo.mergeGeos([bent, k.geo.mapGeo(k.geo.sphere(0.3), (x, y, z) => [x + 
 | a band round a cylinder or ball | `k.outline(k.circle(1), { plane: 'xy' }).at(0, 0, 0.7)` |
 | lines over a curved surface | `k.strokes([0.25, 0.5, 0.75].map((v) => Array.from({ length: 33 }, (_, i) => [i / 8 - 2, v * 4 - 2, 0.6 + 0.3 * Math.sin((i / 32) * 6) * Math.cos(v * 5)])))` |
 
-There is no lettering: say what a label says with pills, dots, chevrons and bars (see the screen of the
-retro-terminal example).
+There is no lettering: say what a label says with pills, dots, chevrons and bars (a line of text on a screen is a
+row of pills of different lengths; a prompt is a small chevron).
 
 ## Pitfalls
 

@@ -24,7 +24,7 @@ export default {
 Look at all of them at once before choosing:
 
 ```
-node skills/rasm/scripts/rasm.mjs sheet <figureDir> -o sheet.png --styles all --themes light,dark
+rasm sheet <figureDir> -o sheet.png --styles all --themes light,dark
 ```
 
 ## The nine styles
@@ -107,7 +107,7 @@ Pass an object instead of a name. `extends` names the style to start from (defau
 overrides a look field; `light` and `dark` hold overrides for one theme only and win over the shared ones. Objects
 merge key by key; arrays (a ramp, a dash pattern) are replaced whole.
 
-<!-- example:custom-style (this block is run by test/styles/looks.test.mjs) -->
+<!-- example:custom-style (this block is run by the project's tests) -->
 ```js
 export default {
   id: 'night-console',
@@ -243,8 +243,8 @@ hatched at its own slightly different angle. `.pattern({ spacing: 6, angle: 30, 
 WCAG contrast ratios (1 = same colour, 21 = black on white) of each tone against the plate, as it lands: a tone
 with alpha below 1 is blended over the plate first. Tone columns are for the default accent `#f5821f`; the last two
 columns give the range over ten accents (`#f5821f #2f6bff #12b76a #e5484d #111111 #fff200 #ffffff #000000 #808080
-#0b1a3a`). The numbers are produced by `node test/styles/contrast-table.mjs`, and `node --test test/styles` fails
-if this table and the styles disagree.
+#0b1a3a`). The numbers are computed from the styles themselves, and the project's tests fail if this table and
+the styles disagree.
 
 <!-- table:contrast -->
 | style | theme | plate | contour | crease | detail | guide | accent line | ink on hero fill |
@@ -299,16 +299,14 @@ How to read it:
 
 ## Checking a style change
 
-```
-node --test test/styles                                        # the promises above, as assertions
-node skills/rasm/scripts/rasm.mjs sheet test/styles/bench -o bench.png --styles all --themes light,dark
-node skills/rasm/scripts/rasm.mjs shot test/styles/bench -o one.png --style bits --theme dark --accent 2f6bff --dpr 1
-```
-
-`test/styles/bench/figure.js` is a figure made to be hard on styles: a low rounded slab, a tall box, a cylinder, a
-sphere, a torus, a cone, a thin tube, a dense grid of small parts, flat surface marks and a mid-sized hero. Look at
-the picture at full size (a shrunken contact sheet turns the dot matrix into moire), and zoom in on the lines:
+Draw a figure that is hard on styles and look at it in all of them: a low rounded slab, a tall box, a cylinder, a
+sphere, a torus, a cone, a thin tube, a dense grid of small parts, flat surface marks and a mid-sized hero.
 
 ```
-ffmpeg -v error -y -i one.png -vf "crop=300:200:250:300,scale=iw*4:ih*4:flags=neighbor" zoom.png
+rasm sheet <figureDir> -o sheet.png --styles all --themes light,dark
+rasm shot <figureDir> -o one.png --style bits --theme dark --accent 2f6bff --dpr 1
 ```
+
+Look at the picture at full size (a shrunken contact sheet turns the dot matrix into moire), and zoom in on the
+lines. In the project's repository `node --test test/styles` checks the promises of this page as assertions, on
+such a figure (`test/styles/bench`).
