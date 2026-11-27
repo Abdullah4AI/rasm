@@ -11,15 +11,19 @@
 //   accent    '#f5821f'                        the one colour; styles derive every other tone from it
 //   theme     'auto' | 'light' | 'dark'
 //   camera    { view: 'iso' | 'dimetric' | 'low' | 'high' | 'front' | 'side' | 'top', azimuth, elevation, zoom }
-//   stage     { grid: true | step, footprint: true | margin }   or false
+//   stage     { grid: true | step, footprint: true | margin, seams: false }   or false (seams: the lines where parts meet)
 //   intro     'assemble' | 'trace' | 'wipe' | 'pop' | 'fade' | 'rise' | 'none'   or { type, dur, stagger, delay, from, dist, out }
-//   duration  seconds of the scripted loop (demo and video)
+//   duration  seconds of the scripted loop (demo and video); left out, it fits the intro and the demo
+//   aspect    '4 / 3'                          the frame's shape when the host element has no height of its own
+//   hero      false                            a still: no part answers the pointer
+//   seed      1                                changes the random-looking detail of styles (digits, grain, pencil wobble)
 //   fit       { pad: 0.14, include: [[x, y, z], ...] }   extra points the frame must contain (the widest pose)
 //   build(k)  make the parts with the kit; may return an object of references, passed to update as f.refs
 //   states    { name: { value, k, c } | { mode: 'tween', dur, ease } | { mode: 'step' } }
 //   on        { hover(id, s), leave(id, s), down(id, s), up(id, s), click(id, s) }   s.set / add / toggle / kick / tap / get / target
-//   update(f) pose the parts for time f.t: f.s.<state>, f.hover(id), f.press(id), f.on(id), f.clicks(id), f.parts, f.refs,
-//             f.intro, f.reduced, f.demo, f.duration, f.ramp(t, t0, t1, ease), f.pulse(...), f.clamp, f.lerp, f.ease
+//   update(f) pose the parts for time f.t: f.s.<state>, f.hover(id), f.press(id), f.on(id), f.clicks(id), f.since(id)
+//             (seconds since the last click), f.parts, f.refs, f.intro, f.reduced, f.demo, f.duration,
+//             f.ramp(t, t0, t1, ease), f.pulse(...), f.clamp, f.lerp, f.ease
 //   demo      a scripted cursor that drives the same handlers as a real one (and is what video export records):
 //             [{ at: 2.0, hover: 'lid' }, { at: 2.6, click: 'lid' }, { at: 3.4, hold: 'lid', dur: 1 },
 //              { at: 5, move: [0.2, 0.8] }, { at: 5.4, turn: [-25, 6], dur: 0.9 }, { at: 8, leave: true }]
