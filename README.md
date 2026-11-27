@@ -149,13 +149,23 @@ Pick one in the figure (`style: 'bits'`), on a page (`?style=bits&theme=dark`), 
 
 ## Gallery
 
-Each folder in [`examples/`](examples) is a complete figure that passes `rasm verify`.
+Each folder in [`examples/`](examples) is a complete figure that passes `rasm verify`. Six of the seven were
+drawn in trials by agents that had only this skill: `SKILL.md`, its references and the command line.
 
-| Example | What it is |
-| --- | --- |
-| [`retro-terminal`](examples/retro-terminal/figure.js) | A boxy monitor on a stand and a small keyboard. The hero is the Enter key: each press types one more line on the screen. |
+![Seven figures drawn with Rasm: a retro terminal, an Arabic coffee pot, an excavator, a rocket, a bicycle, a van and a date palm](docs/gallery.png)
 
-See one live: `node skills/rasm/scripts/rasm.mjs serve examples/retro-terminal`.
+| Example | Style | What it is |
+| --- | --- | --- |
+| [`retro-terminal`](examples/retro-terminal/figure.js) | `bits` | A boxy monitor on a stand and a small keyboard. The hero is the Enter key: each press types one more line on the screen. |
+| [`dallah`](examples/dallah/figure.js) | `spot` | An Arabic coffee pot. Click the lid: it swings open on its hinge, the coffee shows and steam rises. |
+| [`excavator`](examples/excavator/figure.js) | `spot` | A tracked excavator. Click the arm and it runs one dig: the boom lowers, the stick pulls in, the bucket curls. |
+| [`rocket-launch`](examples/rocket-launch/figure.js) | `bits` | A rocket on its pad. Click it: the service arm lets go, it lifts off, climbs, comes back and lands. |
+| [`bicycle`](examples/bicycle/figure.js) | `ink` | Pure line art for an empty state. Click a wheel: the pedals go round once, the wheels twice, and it coasts to a stop. |
+| [`delivery-van`](examples/delivery-van/figure.js) | custom | A still icon (`hero: false`) in a two-tone style of its own, built on `duo` with a brand blue. |
+| [`date-palm`](examples/date-palm/figure.js) | `sketch` | Pencil. A bunch of dates swings when touched and drops a date when clicked. |
+
+See one live with `node skills/rasm/scripts/rasm.mjs serve examples/dallah`, or all of them on one page with
+the style, theme and accent switches: `node skills/rasm/scripts/rasm.mjs serve .` and open `/gallery/`.
 
 ## Commands
 

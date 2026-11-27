@@ -118,11 +118,23 @@ node skills/rasm/scripts/rasm.mjs video my-figure -o my-figure/demo.mp4 --size 1
 
 ## المعرض
 
-كل مجلد في [`examples/`](examples) شكل كامل ينجح في `rasm verify`.
+كل مجلد في [`examples/`](examples) شكل كامل ينجح في `rasm verify`. ستة من السبعة رسمها في تجارب وكلاء لم يكن
+معهم إلا هذه المهارة: ملف `SKILL.md` ومراجعه وسطر الأوامر.
 
-| المثال | ما هو |
-| --- | --- |
-| [`retro-terminal`](examples/retro-terminal/figure.js) | شاشة قديمة على قاعدة ولوحة مفاتيح صغيرة. البطل مفتاح Enter: كل ضغطة تكتب سطرًا جديدًا على الشاشة. |
+![سبعة أشكال مرسومة بـ Rasm: حاسوب قديم، دلّة قهوة، حفّارة، صاروخ، دراجة، شاحنة توصيل، ونخلة](docs/gallery.png)
+
+| المثال | النمط | ما هو |
+| --- | --- | --- |
+| [`retro-terminal`](examples/retro-terminal/figure.js) | `bits` | شاشة قديمة على قاعدة ولوحة مفاتيح صغيرة. البطل مفتاح Enter: كل ضغطة تكتب سطرًا جديدًا على الشاشة. |
+| [`dallah`](examples/dallah/figure.js) | `spot` | دلّة قهوة عربية. اضغط الغطاء: ينفتح على مفصله، تظهر القهوة ويتصاعد البخار. |
+| [`excavator`](examples/excavator/figure.js) | `spot` | حفّارة بجنزير. اضغط الذراع فتنفّذ حفرة واحدة: ينزل الذراع، ينسحب الساعد، وينطوي الجرّاف. |
+| [`rocket-launch`](examples/rocket-launch/figure.js) | `bits` | صاروخ على منصّته. اضغطه: تبتعد ذراع الخدمة، يقلع ويرتفع ثم يعود ويهبط. |
+| [`bicycle`](examples/bicycle/figure.js) | `ink` | رسم خطّي خالص لصفحة فارغة. اضغط العجلة: تدور الدوّاسات دورة والعجلات دورتين ثم تتوقف بهدوء. |
+| [`delivery-van`](examples/delivery-van/figure.js) | مخصّص | أيقونة ثابتة (`hero: false`) بنمط لونين خاص بها، مبني على `duo` بأزرق العلامة. |
+| [`date-palm`](examples/date-palm/figure.js) | `sketch` | قلم رصاص. عذق التمر يتأرجح عند اللمس وتسقط منه تمرة عند الضغط. |
+
+لمشاهدة مثال حيّ: `node skills/rasm/scripts/rasm.mjs serve examples/dallah`. ولمشاهدتها كلها في صفحة واحدة
+مع مفاتيح النمط والسمة واللون: `node skills/rasm/scripts/rasm.mjs serve .` ثم افتح `/gallery/`.
 
 ## الأوامر
 
