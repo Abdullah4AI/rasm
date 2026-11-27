@@ -33,6 +33,22 @@ export const whole = (v, what, min) => {
   return Math.round(v);
 };
 
+/**
+ * Check an options argument: missing is {}, anything else must be a plain object whose keys are all in `allowed`.
+ * A number or a string where the options go (a slip such as sphere(1, 8)) and a misspelt name both throw, naming
+ * what is accepted. `who` is how the maker is called in the message ("k.box", "sphere").
+ */
+export function options(o, who, allowed) {
+  if (o === undefined || o === null) return {};
+  const list = allowed.length ? ` Options: ${allowed.join(', ')}.` : ' It takes no options.';
+  if (typeof o !== 'object' || Array.isArray(o) || Object.getPrototypeOf(o) !== Object.prototype && Object.getPrototypeOf(o) !== null) {
+    const eg = allowed.length ? ` such as { ${allowed[0]}: ${typeof o === 'number' ? o : '...'} }` : '';
+    throw new Error(`rasm: ${who} takes its options as an object${eg}, got ${show(o)}.${list}`);
+  }
+  for (const key of Object.keys(o)) if (!allowed.includes(key)) throw new Error(`rasm: ${who} has no option \`${key}\`.${list}`);
+  return o;
+}
+
 export function signedArea(pts) {
   let a = 0;
   for (let i = 0, n = pts.length; i < n; i++) {
@@ -48,7 +64,7 @@ export function cleanLoop(pts, eps = 1e-9) {
   const out = [];
   for (const p of pts) {
     if (!Array.isArray(p) || p.length < 2) throw new Error(`rasm: a shape point must be [x, y], got ${show(p)}.`);
-    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new Error(`rasm: a shape point is not a finite number: [${p}]`);
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw new Error(`rasm: a shape point must be two finite numbers [x, y], got [${p.slice(0, 2).map((v) => (typeof v === 'string' ? JSON.stringify(v) : String(v))).join(', ')}].`);
     const last = out[out.length - 1];
     if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > eps) out.push([p[0], p[1]]);
   }
@@ -467,7 +483,7 @@ export function rrect(w, h, r = 0, seg = 8) {
   positive(w, 'rrect width'); positive(h, 'rrect height'); seg = whole(seg, 'rrect seg', 1);
   if (Array.isArray(r) && r.length !== 4) throw new Error(`rasm: rrect radius must be one number or four [bottom-left, bottom-right, top-right, top-left], got ${show(r)}.`);
   const max = Math.min(w, h) / 2;
-  const rs = (Array.isArray(r) ? r : [r, r, r, r]).map((v) => Math.max(0, Math.min(finite(v, 'rrect radius'), max)));
+  const rs = (Array.isArray(r) ? r : [r, r, r, r]).map((v) => Math.min(notNegative(v, 'rrect radius'), max));
   const corners = [
     [-w / 2 + rs[0], -h / 2 + rs[0], rs[0], 180],
     [w / 2 - rs[1], -h / 2 + rs[1], rs[1], 270],
@@ -562,7 +578,8 @@ export function gear(teeth, r, depth = r * 0.18) {
  * Any polygon from points. `round` fillets every corner with that radius, or pass an array with one radius per
  * point (in the order the points are given).
  */
-export function poly(points, { round = 0, seg = 6 } = {}) {
+export function poly(points, o) {
+  const { round = 0, seg = 6 } = options(o, 'poly', ['round', 'seg']);
   if (!Array.isArray(points)) throw new Error(`rasm: poly() needs a list of points [[x, y], ...], got ${show(points)}.`);
   if (!round || (Array.isArray(round) && round.every((r) => !r))) return new Shape2(points);
   return new Shape2(roundCorners(points, round, seg));
@@ -622,7 +639,8 @@ export function roundCorners(points, round, seg = 6) {
  * A smooth closed outline through points (a centripetal Catmull-Rom spline): guitar bodies, leaves, pebbles.
  * `seg` is the number of pieces between two points.
  */
-export function spline(points, { seg = 8 } = {}) {
+export function spline(points, o) {
+  let { seg = 8 } = options(o, 'spline', ['seg']);
   seg = whole(seg, 'spline seg', 1);
   const P = cleanLoop(points);
   const n = P.length;
@@ -718,7 +736,8 @@ const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y;
  * compact spellings minifiers write ("M.5.5l1-1", arc flags run together).
  * @returns {number[][][]} one array of [x, y] per subpath; each array has a `closed` property (true after Z).
  */
-export function parsePath(d, { curveSeg = 14 } = {}) {
+export function parsePath(d, o) {
+  let { curveSeg = 14 } = options(o, 'parsePath', ['curveSeg']);
   if (typeof d !== 'string') throw new Error(`rasm: SVG path data must be a string such as "M0 0 L10 0 L10 10 Z", got ${show(d)}.`);
   curveSeg = whole(curveSeg, 'curveSeg', 1);
   const n = d.length;
@@ -862,7 +881,12 @@ function nestedShapes(d, curveSeg, flipY) {
  * are ignored (use paths() to get them all). SVG's y axis points down, so the result is flipped upright unless
  * `flipY: false`. `size` scales the shape so its larger side is that long; `center` (default true) centres it.
  */
-export function path(d, { curveSeg = 14, flipY = true, center = true, size = 0 } = {}) {
+const PATH_OPTIONS = ['size', 'curveSeg', 'flipY', 'center'];
+const pathSize = (size, who) => (size === undefined || size === 0 ? 0 : positive(size, `${who} size`));
+
+export function path(d, o) {
+  const { curveSeg = 14, flipY = true, center = true } = options(o, 'path', PATH_OPTIONS);
+  const size = pathSize(o?.size, 'path');
   let shape = nestedShapes(d, curveSeg, flipY)[0];
   if (center) shape = shape.center();
   if (size > 0) { const b = shape.bounds(); shape = shape.scale(size / Math.max(b.w, b.h)); }
@@ -873,7 +897,9 @@ export function path(d, { curveSeg = 14, flipY = true, center = true, size = 0 }
  * Every separate outline in SVG path data as its own shape (the dot and the stem of an "i", the rings of a
  * target), largest first. They are centred and scaled together, so they keep their places relative to each other.
  */
-export function paths(d, { curveSeg = 14, flipY = true, center = true, size = 0 } = {}) {
+export function paths(d, o) {
+  const { curveSeg = 14, flipY = true, center = true } = options(o, 'paths', PATH_OPTIONS);
+  const size = pathSize(o?.size, 'paths');
   let shapes = nestedShapes(d, curveSeg, flipY);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const s of shapes) { const b = s.bounds(); minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY); }

@@ -391,6 +391,8 @@ test('sweep options: scale tapers, twist turns, holes make pipes; bad input is r
   assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 0), /rasm: tube radius must be greater than 0/);
   assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 1, { scale: 0 }), /rasm: .*scale/);
   assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 1, { closed: true }), /rasm: .*closed path.*3/);
+  assert.throws(() => S3.sweep(S2.rect(0.4, 0.4), [[0, 0, 0], [0, 0, 3]], { twist: 1e6 }), /rasm: a twist that turns 1000000 degrees .*more than the 2,000/);
+  assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 1, 8), /rasm: tube takes its options as an object/);
 });
 
 test('geo helpers: fromGeometry, mapGeo, mergeGeos, geoBounds', () => {

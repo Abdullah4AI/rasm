@@ -126,9 +126,13 @@ test('the defaults and numbers stated in shapes.md are the real ones', () => {
   assert.equal(k.geo.rbox(2, 1.4, 1, 0.3, { rims: 'top' }).rims.length, 1);
   assert.equal(k.pyramid(4, 1, 1).bounds().max[0], 1, 'pyramid: a corner of the base on +x');
   assert.equal(k.wedge(2, 3, 1).bounds().max[2], 1);
-  // a default part draws edges sharper than 32 degrees: a 12-sided cylinder (30 degrees a side) is smooth, a 10-sided one is not
+  // a default part draws edges sharper than 32 degrees: a 12-sided cylinder (30 degrees a side) is smooth; a round
+  // maker with fewer sides raises its own crease so it stays round, unless a crease is given
   assert.equal(k.cylinder(1, 1, { seg: 12 }).stats.hard, 24);
-  assert.equal(k.cylinder(1, 1, { seg: 10 }).stats.hard, 30);
+  assert.equal(k.cylinder(1, 1, { seg: 10 }).stats.hard, 20);
+  assert.equal(k.cylinder(1, 1, { seg: 10, crease: 32 }).stats.hard, 30);
+  assert.equal(k.tube([[0, 0, 0], [2, 0, 0]], 0.1, { seg: 8 }).stats.hard, 16, 'an 8-sided tube: its two end rims only');
+  assert.equal(k.prism(k.ngon(8, 1), 1).stats.hard, 24, 'a prism keeps its facets');
   assert.equal(k.cylinder(1, 1, { seg: 12, crease: 20 }).stats.hard, 36);
   // faceted solids show every facet: a low pyramid on a slab (its slopes meet the top at 17 degrees)
   const low = [[[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0], [0, 0, 1], [2, 0, 1], [2, 2, 1], [0, 2, 1], [1, 1, 1.3]], [[0, 1, 2, 3], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7], [4, 5, 8], [5, 6, 8], [6, 7, 8], [7, 4, 8]]];

@@ -89,7 +89,11 @@ Unless noted, a solid stands on z = 0 centred in x and y, so `.at(x, y, 0)` puts
 `axis: 'x'` or `axis: 'y'` lays a solid on its side, centred on its origin: its top then faces right (+x) or the
 front (-y). Use `.sit()` afterwards to rest it on the ground. Every solid also takes `crease` (degrees, default 32;
 8 for `k.polyhedron` and `k.hull`, so every facet shows): edges sharper than this are drawn as lines, gentler ones
-only where they form the silhouette.
+only where they form the silhouette. The round makers (`k.cylinder`, `k.cone`, `k.sphere`, `k.dome`, `k.capsule`,
+`k.torus`, `k.lathe`, `k.tube`) stay round at any `seg`: below 12 sides their default crease is raised just above
+the facet angle. Pass `crease` to draw the facets, or use `k.prism(k.ngon(6, r), h)` for a hexagonal bar.
+Options are checked: a misspelt name, or a number where the options object goes (`k.sphere(1, 8)`), throws and
+lists the options the maker takes.
 
 ```js
 k.box(3, 2, 0.6, { r: 0.3, round: 0.08 });
@@ -189,7 +193,8 @@ k.stroke(k.smooth([[0, 0, 0], [1, 1, 0], [2, 0, 0], [3, 1, 0]]));
 
 `k.geo.<name>` gives the triangles of a solid without making a part: `{ positions, indices, rims }`. The names are
 `extrude` (what `k.prism` uses), `lathe`, `sphere`, `dome`, `cone`, `torus`, `capsule`, `wedge`, `rbox`, `loft`,
-`tube`, `sweep`, `surface`, `polyhedron` and `hull`, with the same arguments as on the kit. Reshape them with
+`tube`, `sweep`, `surface`, `polyhedron` and `hull`, with the same arguments as on the kit, except that they stand
+upright: `axis`, `crease` and the kit's other drawing options are refused (lay one down with `mapGeo`). Reshape them with
 `k.geo.mapGeo(geo, (x, y, z) => [x, y, z])`, join them with `k.geo.mergeGeos([a, b])`, and hand the result to
 `k.mesh` to draw it. Joining does not cut one solid out of another: there are no boolean operations.
 

@@ -12,7 +12,7 @@
 import { ShapeUtils, Vector2 } from '../three.js';
 import {
   Shape2, insetLoopMerging, findCrossing, findTouch, touchTol, checkShape, circle, rrect, rect, signedArea, loopLength,
-  startAtAngle, loopParams, sampleLoop, pointInLoop, finite, positive, notNegative, whole, insetKeepsClear,
+  startAtAngle, loopParams, sampleLoop, pointInLoop, finite, positive, notNegative, whole, insetKeepsClear, options,
 } from './shapes.js';
 import { weld, boundsOf, defaultWeld } from './edges.js';
 
@@ -244,7 +244,8 @@ function largestShare(fits) {
  *   seg          steps in each fillet (1 = a flat bevel)        rim          draw the line where the top fillet meets the top face
  * Fillets and drafts that are too big for the outline or the height are reduced until they fit.
  */
-export function extrude(shape, height, o = {}) {
+export function extrude(shape, height, o) {
+  o = options(o, 'prism', ['round', 'roundBottom', 'taper', 'seg', 'rim']);
   if (!(shape instanceof Shape2)) throw new Error(`rasm: prism() needs a shape made with k.rect, k.rrect, k.circle, k.poly, k.path ..., got ${show(shape)}.`);
   positive(height, 'prism height');
   checkShape(shape, 'this prism');
@@ -320,7 +321,8 @@ export function extrude(shape, height, o = {}) {
  *   angle   degrees to turn through, starting on the +x axis and going counter-clockwise (negative: clockwise).
  *           Less than a full turn gives a slice with two flat cut faces.
  */
-export function lathe(profile, o = {}) {
+export function lathe(profile, o) {
+  o = options(o, 'lathe', ['seg', 'cap', 'closed', 'angle']);
   if (!Array.isArray(profile) || profile.length < 2) throw new Error(`rasm: lathe() needs at least 2 profile points [radius, z], got ${show(profile)}.`);
   const seg = whole(o.seg ?? 48, 'lathe seg', 3);
   const angle = o.angle ?? 360;
@@ -402,7 +404,8 @@ export function lathe(profile, o = {}) {
   return geoOf(pos, idx);
 }
 
-export function sphere(r, seg = 48) {
+export function sphere(r, o) {
+  let seg = typeof o === 'number' ? o : options(o, 'sphere', ['seg']).seg ?? 48;
   positive(r, 'sphere radius'); seg = whole(seg, 'sphere seg', 3);
   const n = Math.max(8, Math.round(seg / 2));
   const prof = [];
@@ -411,7 +414,8 @@ export function sphere(r, seg = 48) {
 }
 
 /** Half a sphere, flat side down. */
-export function dome(r, seg = 48) {
+export function dome(r, o) {
+  let seg = typeof o === 'number' ? o : options(o, 'dome', ['seg']).seg ?? 48;
   positive(r, 'dome radius'); seg = whole(seg, 'dome seg', 3);
   const n = Math.max(6, Math.round(seg / 4));
   const prof = [];
@@ -420,7 +424,8 @@ export function dome(r, seg = 48) {
 }
 
 /** A cone, or a cut cone when r2 > 0. `sides` makes a pyramid with that many flat faces. */
-export function cone(r, height, { r2 = 0, seg = 48, sides = 0 } = {}) {
+export function cone(r, height, o) {
+  let { r2 = 0, seg = 48, sides = 0 } = options(o, 'cone', ['r2', 'seg', 'sides']);
   positive(height, 'cone height');
   notNegative(r, 'cone radius'); notNegative(r2, 'cone radius r2');
   if (!(r > 0 || r2 > 0)) throw new Error('rasm: a cone needs a radius greater than 0.');
@@ -429,7 +434,8 @@ export function cone(r, height, { r2 = 0, seg = 48, sides = 0 } = {}) {
 }
 
 /** A ring lying flat on the ground. R: centre of the tube from the axis; r: tube radius. */
-export function torus(R, r, { seg = 64, tube = 20 } = {}) {
+export function torus(R, r, o) {
+  let { seg = 64, tube = 20 } = options(o, 'torus', ['seg', 'tube']);
   positive(R, 'torus radius'); positive(r, 'torus tube radius'); tube = whole(tube, 'torus tube segments', 3);
   if (r >= R) throw new Error(`rasm: torus tube radius (${r}) must be smaller than the ring radius (${R}), or the ring has no hole. For a ball use sphere().`);
   const prof = [];
@@ -438,8 +444,9 @@ export function torus(R, r, { seg = 64, tube = 20 } = {}) {
 }
 
 /** A cylinder with round ends, standing up. `height` is the full height including both ends (at least 2 r). */
-export function capsule(r, height, seg = 40) {
-  positive(r, 'capsule radius'); finite(height, 'capsule height'); seg = whole(seg, 'capsule seg', 3);
+export function capsule(r, height, o) {
+  let seg = typeof o === 'number' ? o : options(o, 'capsule', ['seg']).seg ?? 40;
+  positive(r, 'capsule radius'); positive(height, 'capsule height'); seg = whole(seg, 'capsule seg', 3);
   const h = Math.max(height, 2 * r);
   const n = Math.max(5, Math.round(seg / 4));
   const prof = [];
@@ -463,7 +470,8 @@ export function wedge(w, d, height) {
  * @param {{ seg?: number, rims?: 'all' | 'top' | false }} o  seg: steps in a quarter round;
  *   rims: which flat faces get their outline drawn (the line where the rounding starts). Default 'all'.
  */
-export function rbox(w, d, h, r, o = {}) {
+export function rbox(w, d, h, r, o) {
+  o = options(o, 'rbox', ['seg', 'rims']);
   positive(w, 'rbox width'); positive(d, 'rbox depth'); positive(h, 'rbox height'); positive(r, 'rbox radius');
   const seg = whole(o.seg ?? 6, 'rbox seg', 1);
   r = Math.min(r, w / 2, d / 2, h / 2);
@@ -531,7 +539,8 @@ const TURN_LIMIT = 12 * DEG;   // smoothPath adds samples until the path turns l
  * straight runs and finely sampled curves come back unchanged, and a sharp corner gets more samples the
  * closer to the corner they are. `steps` caps the pieces between two of the given points.
  */
-export function smoothPath(points, { closed = false, steps = 10 } = {}) {
+export function smoothPath(points, o) {
+  let { closed = false, steps = 10 } = options(o, 'smooth', ['closed', 'steps']);
   const P = cleanPath(points, closed, 'a smooth path');
   steps = whole(steps, 'steps', 1);
   const n = P.length;
@@ -608,7 +617,8 @@ const origin = (at, who) => {
  * r may be [rx, ry] for an elliptical arc.
  * @param {{ plane?: 'xy'|'xz'|'yz', at?: number[], seg?: number }} o  at: centre; seg: steps in a full turn
  */
-export function arc(r, a0, a1, o = {}) {
+export function arc(r, a0, a1, o) {
+  o = options(o, 'arc', ['plane', 'at', 'seg']);
   const [rx, ry] = Array.isArray(r) ? r : [r, r];
   positive(rx, 'arc radius'); positive(ry, 'arc radius'); finite(a0, 'arc start angle'); finite(a1, 'arc end angle');
   if (a0 === a1) throw new Error(`rasm: an arc needs two different angles, got ${a0} twice. For a whole circle use arc(r, 0, 360).`);
@@ -628,7 +638,8 @@ export function arc(r, a0, a1, o = {}) {
  * @param {{ r2?: number, seg?: number, start?: number, at?: number[] }} o
  *   r2: radius at the end (a cone-shaped spring; with pitch 0, a flat spiral); seg: steps per turn
  */
-export function helix(r, pitch, turns, o = {}) {
+export function helix(r, pitch, turns, o) {
+  o = options(o, 'helix', ['r2', 'seg', 'start', 'at']);
   notNegative(r, 'helix radius'); finite(pitch, 'helix pitch'); finite(turns, 'helix turns');
   const r2 = notNegative(o.r2 ?? r, 'helix end radius r2');
   if (turns === 0) throw new Error('rasm: a helix needs a number of turns other than 0.');
@@ -646,7 +657,8 @@ export function helix(r, pitch, turns, o = {}) {
  * Points along one Bezier curve. 3 control points make a quadratic (a parabola), 4 a cubic, and so on.
  * The curve starts at the first control point, ends at the last, and is pulled toward the ones between.
  */
-export function bezier(controls, o = {}) {
+export function bezier(controls, o) {
+  o = options(o, 'bezier', ['seg']);
   const C = cleanPath(controls, false, 'bezier()');
   const seg = whole(o.seg ?? 24, 'bezier seg', 1);
   return Array.from({ length: seg + 1 }, (_, i) => {
@@ -662,7 +674,8 @@ export function bezier(controls, o = {}) {
  * (clamped where a run is too short). For bent pipes, handles, wire frames.
  * @param {{ round?: number, seg?: number, closed?: boolean }} o  seg: steps in a quarter turn
  */
-export function polyline(points, o = {}) {
+export function polyline(points, o) {
+  o = options(o, 'polyline', ['round', 'seg', 'closed']);
   const closed = !!o.closed;
   const P = cleanPath(points, closed, 'polyline()');
   const r0 = notNegative(o.round ?? 0, 'polyline round'), seg = whole(o.seg ?? 6, 'polyline seg', 1);
@@ -703,7 +716,8 @@ export function polyline(points, o = {}) {
  * Points along a cable hanging between a and b: a parabola that dips `sag` below the straight line at its middle
  * (a negative sag arches upward).
  */
-export function hang(a, b, sag, o = {}) {
+export function hang(a, b, sag, o) {
+  o = options(o, 'hang', ['seg']);
   const [A, B] = cleanPath([a, b], false, 'hang()');
   finite(sag, 'hang sag');
   const seg = whole(o.seg ?? 24, 'hang seg', 1);
@@ -718,7 +732,8 @@ export function hang(a, b, sag, o = {}) {
  * 'yz' upright facing right), for tube(..., { closed: true }) and strokes: frames, rails, belts, chains.
  * @param {{ plane?: string, at?: number[], hole?: number }} o  hole: trace that hole (0 is the first) instead of the outline
  */
-export function loopPath(shape, o = {}) {
+export function loopPath(shape, o) {
+  o = options(o, 'loop', ['plane', 'at', 'hole']);
   if (!(shape instanceof Shape2)) throw new Error(`rasm: loopPath() needs a shape made with k.rect, k.circle, k.poly ..., got ${show(shape)}.`);
   const to3 = planeOf(o.plane, 'loopPath'), c = origin(o.at, 'loopPath');
   let loop = shape.outer;
@@ -730,6 +745,8 @@ export function loopPath(shape, o = {}) {
 }
 
 // ---------------------------------------------------------------- sweeps
+
+const SWEEP_OPTIONS = ['closed', 'smooth', 'steps', 'scale', 'twist', 'cap', 'up'];
 
 /** Turn `scale` or `twist` (a number, a [start, end] pair or a function of 0..1) into a function of 0..1. */
 function along(value, fallback, what) {
@@ -753,7 +770,8 @@ function along(value, fallback, what) {
  *   scale   size of the section along the path: a number, [start, end], or (t) => number or [sx, sy], t = 0..1
  *   twist   degrees the section has turned by the end, [start, end], or (t) => degrees
  */
-export function sweep(shape, points, o = {}) {
+export function sweep(shape, points, o) {
+  o = options(o, 'sweep', SWEEP_OPTIONS);
   if (!(shape instanceof Shape2)) throw new Error(`rasm: sweep() needs a shape made with k.rect, k.circle, k.poly ... as its cross-section, got ${show(shape)}.`);
   checkShape(shape, 'this sweep');
   const closed = !!o.closed;
@@ -785,6 +803,7 @@ export function sweep(shape, points, o = {}) {
       }
     }
     const pieces = Math.max(Math.ceil(turned / (12 * DEG) - 1e-9), bends ? 24 : 1);
+    if (pieces > 2000) throw new Error(`rasm: a twist that turns ${Math.round(turned / DEG)} degrees in all needs ${pieces} rings along the path (one per 12 degrees), more than the 2,000 a sweep may have. Use a smaller twist; a drill bit needs only a few turns.`);
     const longest = whole_ / pieces;
     path = path.flatMap((p, i) => {
       const n = Math.max(1, Math.ceil(lens[i] / longest - 1e-9)), q = path[(i + 1) % path.length];
@@ -888,9 +907,10 @@ export function sweep(shape, points, o = {}) {
 }
 
 /** A round tube along a 3D path. `r` is its radius; options as for sweep(), plus seg: sides of the tube. */
-export function tube(points, r, o = {}) {
+export function tube(points, r, o) {
+  const { seg = 16, ...rest } = options(o, 'tube', ['seg', ...SWEEP_OPTIONS.filter((k) => k !== 'up')]);
   positive(r, 'tube radius');
-  return sweep(circle(r, o.seg ?? 16), points, o);
+  return sweep(circle(r, seg), points, rest);
 }
 
 // ---------------------------------------------------------------- loft
@@ -908,7 +928,8 @@ export function tube(points, r, o = {}) {
  * Each outline is walked from the point straight to the right of its centre (+x in its own frame, before
  * rotate), and points the same fraction of the way round are joined, so corners of every section stay sharp.
  */
-export function loft(sections, o = {}) {
+export function loft(sections, o) {
+  o = options(o, 'loft', ['smooth', 'steps', 'cap']);
   if (!Array.isArray(sections) || sections.length < 2) throw new Error(`rasm: loft() needs at least 2 sections [{ shape, z }, ...], got ${show(sections)}.`);
   const secs = sections.map((s, i) => {
     if (!s || !(s.shape instanceof Shape2)) throw new Error(`rasm: loft section ${i} needs a shape: { shape: k.circle(1), z: 0 }, got ${show(s)}.`);
@@ -1017,6 +1038,7 @@ function borderEdges(indices, count) {
 export function surface(fn, nu = 24, nv = 24, o = {}) {
   if (typeof fn !== 'function') throw new Error(`rasm: surface() needs a function (u, v) => [x, y, z] as its first argument, got ${show(fn)}.`);
   if (nu && typeof nu === 'object') { o = nu; nu = 24; nv = 24; } else if (nv && typeof nv === 'object') { o = nv; nv = nu; }
+  o = options(o, 'surface', ['closedU', 'closedV', 'thickness', 'base', 'flip']);
   const closedU = !!o.closedU, closedV = !!o.closedV;
   nu = whole(nu, 'surface nu', closedU ? 3 : 1); nv = whole(nv, 'surface nv', closedV ? 3 : 1);
   if (o.thickness !== undefined && o.base !== undefined) throw new Error('rasm: surface() takes thickness (a shell) or base (a block down to a flat bottom), not both.');
