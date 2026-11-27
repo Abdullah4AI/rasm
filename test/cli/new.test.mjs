@@ -60,6 +60,30 @@ test('--id, --title and --style fill the template; odd characters stay safe', as
   assert.match(read(dir, 'x', 'index.html'), /<title>Maya's &lt;desk&gt; "lamp" \\ &amp; co<\/title>/);
 });
 
+test('a folder that starts with a digit gets an id the engine accepts, and the command says so', async (t) => {
+  const { figure } = await import('../../skills/rasm/engine/src/figure.js');
+  const dir = scratch(t);
+  const r = rasm(['new', '404-page'], { cwd: dir });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /The figure id is "fig-404-page": an id must start with a letter, so "fig-" was put in front of "404-page"/);
+  assert.match(r.out, /--id <name>/, 'and how to choose another');
+  const def = await load(dir, '404-page', 'figure.js');
+  assert.equal(def.id, 'fig-404-page');
+  assert.equal(def.title, '404 page', 'the title is made from the folder name, not from the prefixed id');
+  assert.doesNotThrow(() => figure(def), 'the engine takes the scaffold as it is');
+  assert.match(read(dir, '404-page', 'index.html'), /<title>404 page<\/title>/);
+
+  // the same rule for an id given by hand, and no note when there is nothing to say
+  const given = rasm(['new', 'x', '--id', '9lives'], { cwd: dir });
+  assert.equal(given.code, 0, given.err);
+  assert.equal((await load(dir, 'x', 'figure.js')).id, 'fig-9lives');
+  assert.match(given.out, /"fig-" was put in front of "9lives"/);
+  assert.doesNotMatch(rasm(['new', 'desk-lamp'], { cwd: dir }).out, /fig-/);
+
+  // the engine's own message states the rule that was broken
+  assert.throws(() => figure({ id: '404-page', build() {} }), /rasm: figure id must start with a lowercase letter .* got "404-page"/);
+});
+
 test('--engine shares one engine folder between figures', (t) => {
   const dir = scratch(t);
   const one = rasm(['new', 'site/lamp', '--engine', '../rasm'], { cwd: dir });

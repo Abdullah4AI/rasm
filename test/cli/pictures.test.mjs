@@ -30,6 +30,13 @@ describe('pictures of the template figure', { skip: noBrowser }, () => {
     assert.ok(existsSync(join(fig, '.rasm', 'verify', 'sheet.png')), 'the contact sheet is written');
   });
 
+  test('a figure made in a folder that starts with a digit passes verify as it is', () => {
+    assert.equal(rasm(['new', '404-page'], { cwd: dir }).code, 0);
+    const r = rasm(['verify', '404-page', '--quick', '--styles', 'spot'], { cwd: dir });
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /rasm verify\s+fig-404-page\s+PASS/);
+  });
+
   test('the figure printed in the README passes verify too', () => {
     const block = [...readFileSync(join(ROOT, 'README.md'), 'utf8').matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]).find((code) => /export default/.test(code));
     assert.ok(block, 'README.md shows a complete figure');

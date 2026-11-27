@@ -36,8 +36,9 @@ const COMMANDS = {
     usage: 'rasm new <dir> [--id name] [--title "Desk lamp"] [--style spot] [--engine <path>] [--force]',
     about: 'start a figure from the template: figure.js, index.html and the engine',
     opts: { id: 'value', title: 'value', style: 'value', engine: 'value', force: 'flag' },
-    help: `  --id <name>         the figure id (default: the folder name, lower case with dashes)
-  --title <text>      what a screen reader says (default: made from the id)
+    help: `  --id <name>         the figure id (default: the folder name, lower case with dashes). An id starts with a
+                      letter: a name that starts with a digit gets "fig-" in front (404-page becomes fig-404-page).
+  --title <text>      what a screen reader says (default: made from the folder name)
   --style <name>      the style the template starts in (default: spot)
   --engine <path>     where the page imports the engine from, relative to <dir>. Default: a copy in <dir>/rasm.
                       Several figures can share one copy: --engine ../rasm creates it once and reuses it after.
@@ -577,8 +578,11 @@ function selfCommand() {
 async function cmdNew({ pos, opt }) {
   if (!pos[0]) throw new ToolError(`new needs a folder for the figure: rasm new desk-lamp\n${COMMANDS.new.usage}`);
   const dir = resolve(pos[0]);
-  const id = String(opt.id ?? basename(dir)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'figure';
-  const title = opt.title ?? id.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  const slug = String(opt.id ?? basename(dir)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'figure';
+  // The engine wants an id that starts with a letter. A folder such as 404-page or 3d-printer is a fair name, so the
+  // id gets a prefix instead of the scaffold failing its first verify.
+  const id = /^[a-z]/.test(slug) ? slug : `fig-${slug}`;
+  const title = opt.title ?? slug.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
   const style = styleName(opt.style ?? 'spot');
   if (existsSync(dir) && !statSync(dir).isDirectory()) throw new ToolError(`${dir} is a file. Give \`rasm new\` a folder name.`);
   const clash = ['figure.js', 'index.html'].filter((f) => existsSync(join(dir, f)));
@@ -621,7 +625,9 @@ async function cmdNew({ pos, opt }) {
   say(`Created ${where === '.' ? 'in this folder:' : where + '/'}
   figure.js    the figure: this is the file to edit
   index.html   a page that mounts it
-  ${engineLine}
+  ${engineLine}${id === slug ? '' : `
+The figure id is "${id}": an id must start with a letter, so "fig-" was put in front of "${slug}".
+Change it in figure.js if you like, or pass --id <name>.`}
 Next:
   ${run} verify ${arg}    check it, then look at ${join(where, '.rasm', 'verify', 'sheet.png')}
   ${run} serve ${arg}     see it live in a browser`);

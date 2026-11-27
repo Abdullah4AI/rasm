@@ -108,10 +108,10 @@ export class Part {
   // ------------------------------------------------------------ build-time: pose
 
   /** Rest position of the part's origin, in its parent's space. Solids stand on their origin. */
-  at(x = 0, y = 0, z = 0) { this.pos = [num(x, 'at x'), num(y, 'at y'), num(z, 'at z')]; return this.sync(); }
+  at(x = 0, y = 0, z = 0) { this.pos = [num(x, '.at() x'), num(y, '.at() y'), num(z, '.at() z')]; return this.sync(); }
   move(dx = 0, dy = 0, dz = 0) { this.pos = [this.pos[0] + dx, this.pos[1] + dy, this.pos[2] + dz]; return this.sync(); }
   /** Rest rotation in degrees about the x, y and z axes (applied in that order), around the pivot. */
-  rot(rx = 0, ry = 0, rz = 0) { this.rotation = [num(rx, 'rot x'), num(ry, 'rot y'), num(rz, 'rot z')]; return this.sync(); }
+  rot(rx = 0, ry = 0, rz = 0) { this.rotation = [num(rx, '.rot() x'), num(ry, '.rot() y'), num(rz, '.rot() z')]; return this.sync(); }
   scale(sx = 1, sy = sx, sz = sx) { this.scl = [sx, sy, sz]; return this.sync(); }
   /** The point (in the part's own space) that rotation and scale happen around. Default: the origin. */
   pivot(x = 0, y = 0, z = 0) { this.piv = [x, y, z]; return this.sync(); }
@@ -151,7 +151,7 @@ export class Part {
 
   /** A unique name. Named parts are passed to `update` as `f.parts.<name>` and appear in the verify report. */
   name(id) {
-    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/i.test(id)) throw new Error(`rasm: a part name must be letters, digits or dashes, got "${id}".`);
+    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/i.test(id)) throw new Error(`rasm: a part name must start with a letter and then use only letters, digits and dashes (for example "lid" or "key-2"), got ${say(id)}.`);
     if (this.fig.named.has(id) && this.fig.named.get(id) !== this) throw new Error(`rasm: two parts are both named "${id}". Names must be unique.`);
     if (this.id) this.fig.named.delete(this.id);
     this.id = id; this.fig.named.set(id, this);
@@ -313,8 +313,28 @@ function concat(chunks) {
   return out;
 }
 
+/** A value as an author should read it in an error message: its kind first, so the string "90" cannot pass for 90. */
+function say(v) {
+  const short = (o) => { let s; try { s = JSON.stringify(o); } catch { s = String(o); } return s && s.length > 60 ? s.slice(0, 57) + '...' : s; };
+  if (typeof v === 'string') return `the string ${JSON.stringify(v)}`;
+  if (Array.isArray(v)) return `the list ${short(v)}`;
+  if (v instanceof Part) return v.id ? `the part "${v.id}"` : 'a part';
+  if (typeof v === 'function') return 'a function';
+  if (v && typeof v === 'object') return `the object ${short(v)}`;
+  return String(v);
+}
+
+/** What usually went wrong when a number was expected and `v` arrived instead. */
+function numberHint(v) {
+  if (v === undefined) return ' A property that does not exist reads undefined: a part has .top, .center and .size (lists [x, y, z], so the x of the centre is part.center[0]) and .bounds(); it has no .height, .width or .center.x.';
+  if (typeof v === 'string') return ' Write the number without quotes.';
+  if (Array.isArray(v)) return ' Pass the numbers one by one; a list can be spread: .at(...body.center).';
+  if (typeof v === 'number') return ' NaN and Infinity come from arithmetic on undefined or a division by 0.';
+  return '';
+}
+
 function num(v, what) {
-  if (!Number.isFinite(v)) throw new Error(`rasm: ${what} must be a finite number, got ${v}.`);
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`rasm: ${what} must be a finite number, got ${say(v)}.${numberHint(v)}`);
   return v;
 }
 

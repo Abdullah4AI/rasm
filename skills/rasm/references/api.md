@@ -7,7 +7,7 @@ wrong in plain words; `rasm verify` runs it for real.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `id` | string | required | lowercase letters, digits, dashes: `'desk-lamp'` |
+| `id` | string | required | starts with a lowercase letter, then lowercase letters, digits and dashes: `'desk-lamp'`. (`rasm new 404-page` writes `'fig-404-page'`) |
 | `title` | string | from id | one sentence a screen reader says |
 | `style` | name or object | `'ink'` | `ink` `spot` `bits` `duo` `tint` `block` `xray` `dots` `sketch`, or `{ extends, ... }` (see styles.md) |
 | `accent` | `'#rrggbb'` | `'#f5821f'` | the one colour; the style derives every other tone |

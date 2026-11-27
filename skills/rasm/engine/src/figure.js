@@ -23,7 +23,7 @@ const DEF_KEYS = ['id', 'title', 'style', 'accent', 'theme', 'camera', 'stage', 
 export function figure(def) {
   if (def && def.__rasm) return def;
   if (!def || typeof def !== 'object') throw new Error('rasm: a figure module must export default a definition object: export default { id, build(k) { ... } }.');
-  if (typeof def.id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(def.id)) throw new Error(`rasm: figure id must be lowercase letters, digits and dashes (for example "desk-lamp"), got ${JSON.stringify(def.id)}.`);
+  if (typeof def.id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(def.id)) throw new Error(`rasm: figure id must start with a lowercase letter and then use only lowercase letters, digits and dashes (for example "desk-lamp"), got ${JSON.stringify(def.id)}.`);
   if (typeof def.build !== 'function') throw new Error('rasm: figure needs a build(k) function that makes its parts.');
   for (const key of Object.keys(def)) if (!DEF_KEYS.includes(key)) throw new Error(`rasm: figure has an unknown field "${key}". Known fields: ${DEF_KEYS.join(', ')}.`);
   if (def.style && typeof def.style === 'string' && !STYLE_NAMES.includes(def.style)) throw new Error(`rasm: there is no style "${def.style}". Styles: ${STYLE_NAMES.join(', ')}.`);
