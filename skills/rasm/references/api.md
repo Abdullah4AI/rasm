@@ -65,7 +65,7 @@ or `.on()` to ground them.
 | `.move(dx, dy, dz)` | shift from where it is |
 | `.on(other, dx = 0, dy = 0)` | stand on top of `other`: the lowest point of this part on the top of `other`'s box, centred on it, then shifted. It measures the real geometry of `other` itself (not of its children; of a group, everything in it), so it is exact on a flat top. On a dome or a slope the top of the box is the highest point: a part stood off the middle floats, so lower it with `.move(0, 0, -d)` |
 | `.sit(z = 0)` | lift or lower so the lowest point rests at height z |
-| `.rot(rx, ry, rz)` | rest rotation about x, y, z, in degrees, around the pivot |
+| `.rot(rx, ry, rz)` | rest rotation in degrees, around the pivot. One angle is simple; for more, see "Rotation order" below |
 | `.scale(s)` or `.scale(sx, sy, sz)` | rest scale, around the pivot |
 | `.pivot(x, y, z)` | the point, in the part's own space, that rotation and scale use. Put it on the hinge line |
 
@@ -82,6 +82,26 @@ figure with the call and the argument named. A number that is left out takes its
 
 Order matters for `.on()` and `.sit()`: they read the part's bounds at the moment you call them, so rotate and
 scale first, then place.
+
+### Rotation order
+
+`.rot(rx, ry, rz)` takes three angles, and the order they are applied in is fixed: the part is turned about **z
+first, then y, then x**, each time about the axes of its parent (not about its own, already turned axes). With one
+angle there is nothing to think about. With two or three, the numbers often do not mean what they seem to:
+
+```js
+const post = k.box(0.4, 0.4, 3).rot(90, 0, 0);            // laid down: it points to the front, y from -3 to 0
+const rolled = k.box(0.4, 0.4, 3).rot(90, 0, 30);         // NOT aimed 30 degrees to the side: z comes first, while
+                                                          // the post still stands, so it only rolls about its length
+const aimed = k.box(0.4, 0.4, 3).rot(90, 30, 0);          // aimed: tipped towards +x first, then laid down
+const nested = k.group(k.box(0.4, 0.4, 3).rot(90, 0, 0)).rot(0, 0, 30);   // the same pose, one axis per part
+```
+
+`.turn(rx, ry, rz)` in `update` adds its numbers to the rest angles, so it follows the same order: on the post
+that was laid down, `turn(0, 0, a)` rolls it, it does not swing it round.
+
+**Prefer one axis per part, and nest groups for compound turns**: lay the part down, put it in a group, turn the
+group. Each step can then be read on its own, and a hinge that swings is a group whose single angle you turn.
 
 ### Tree
 
@@ -115,8 +135,25 @@ head.add(k.box(1, 1, 1).at(0, 0.5, 0));      // the box ends at 0, 0.7, 2.6
 A hand-typed `.at()` in world coordinates followed by `add()` to a parent that sits somewhere else is the usual
 way a part ends up at twice its height. Use `.on()`, or count from the parent's origin.
 
-`k.grid(nx, ny, dx, dy, (i, j, x, y) => part)` makes a centred grid; each returned part is moved to its cell.
-`k.ringOf(n, (i, angle) => part)` collects parts you place around the vertical axis.
+`k.grid(nx, ny, dx, dy, (i, j) => part)` makes a centred grid. Build each part where one cell's part would be if the
+cell were at the origin; the grid then puts it on its cell by setting its x and y (its height, rotation and scale
+are kept). The function is also handed the cell's `x` and `y` as third and fourth arguments, for reference; it
+never needs them to place the part (a part placed with them lands on the same cell, once). `return null` leaves
+a cell empty. To shift a part inside its cell, return a group that holds it.
+
+`k.ringOf(n, (i) => part)` makes a ring around the vertical axis of the group's origin: every part is turned about
+that axis by `i / n` of a full turn. Build every part in the same place, away from the axis, and they come out
+evenly round a circle; each also faces the way it was turned.
+
+```js
+const base = k.cylinder(2.6, 0.2);
+const pegs = k.ringOf(6, () => k.box(0.4, 0.4, 1).at(2, 0, 0.2));        // six pegs on a circle of radius 2
+const keys = k.grid(3, 4, 0.66, 0.56, () => k.box(0.5, 0.4, 0.14));       // 3 by 4 keys, centred on the origin
+keys.on(base);                                                            // a group stands on things like a part
+```
+
+The function is handed the angle in degrees as its second argument, for reference. Both `grid` and `ringOf` throw
+when the function forgets to return its part.
 `part.clone()` copies shape and look (not children) so repeats share geometry. The copy starts where the original
 is, in the same parent; move it from there. A copy of a hero is a hero with the same id, so the copies act as one.
 
@@ -128,11 +165,11 @@ is, in the same parent; move it from there. A copy of a hero is a hero with the 
 | `.hero(id = name)` | the part takes the accent look and answers the pointer. Parts sharing an id act as one hero. On a group, every part in it becomes the hero (added before or after the call). The pointer hits faces, so the hero must be a solid that has them: on a stroke or a ghost `.hero()` throws; to make lines or glass part of a hero, group them with a solid and make the group the hero |
 | `.accent()` | accent look without interaction (a status light, a caret) |
 | `.tone(t)` | force every line to one tone: `contour` `crease` `detail` `guide` `accent` `ink` |
-| `.dash(d = 6, gap)` | dashed lines, lengths in CSS px |
-| `.weight(s)` | line width multiplier |
+| `.dash(d = 6, gap)` | dashed lines, lengths in CSS px (the gap defaults to 0.8 of the dash); `.dash(0)` makes them solid again |
+| `.weight(s)` | line width multiplier, a number above 0 |
 | `.ghost()` | lines only: no faces, hides nothing (glass, a cage, a guide) |
-| `.fillWith(mode)` | `'auto'` (style decides) `'plate'` `'none'` `'ink'` `'accent'` or `'#rrggbb'` |
-| `.pattern(false or { ... })` | wall print (`bits`) or hatching (`sketch`) for this part; options in styles.md |
+| `.fillWith(mode)` | `'auto'` (style decides) `'plate'` `'none'` `'ink'` `'accent'` or `'#rrggbb'`. Anything else (`'red'`, a misspelt mode, a colour without `#`) throws |
+| `.pattern(false or { ... })` | wall print (`bits`) or hatching (`sketch`) for this part; options in styles.md. An unknown setting or type throws |
 | `.intro(type or { type, delay, dur, from, dist })` | this part (with its children) enters its own way |
 | `.hide()` | not there at rest: invisible, hides nothing, cannot be hit. `update` shows it by calling `.alpha(a)` on it, for example `lamp.alpha(f.on('button'))`; in a frame without that call it stays hidden. Hiding a group hides its children |
 
@@ -144,7 +181,7 @@ which is how figures end up invisible on a dark page.
 | Call | Does |
 |---|---|
 | `.offset(dx, dy, dz)` | move |
-| `.turn(rx, ry, rz)` | rotate about the pivot, degrees |
+| `.turn(rx, ry, rz)` | rotate about the pivot, degrees; the angles add to the rest rotation (same order as `.rot()`) |
 | `.grow(s)` or `.grow(sx, sy, sz)` | scale about the pivot |
 | `.alpha(a)` | 0..1 opacity; at 0 the part is gone and hides nothing. It is also what shows a part hidden with `.hide()` |
 | `.draw(p)` | 0..1 draw-on: strokes draw along their length, solids wipe across |
@@ -181,3 +218,8 @@ The camera frames the rest pose with 14% padding. Two things can put a part outs
 
 Mistakes fail early with a message that starts with `rasm:` and says what to change, for example
 `rasm: two parts are both named "leg". Names must be unique.` Read it, fix that line, run verify again.
+
+The engine prefers an error to a guess. A value it does not know is never ignored: an unknown field or setting, a
+fill, tone, plane, pattern type or event that does not exist, an option the maker does not have, an argument that
+is undefined, a call in the wrong place (`.at()` in `update`), a function for `grid` or `ringOf` that returns
+nothing. Where the wrong word is close to a right one, the message says which.

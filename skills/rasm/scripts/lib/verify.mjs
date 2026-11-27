@@ -345,6 +345,13 @@ export async function verify(target, opts = {}) {
       add('structure.update', 'structure', 'fail', 'update() threw an error', `${error}${line ? `\nWhere: ${fig.name} line ${line}.` : ''}\nFirst seen at ${sec(t)}. update(f) runs for every frame; after an error the parts stay wherever they were, so the frame, look and interaction checks were not run.`,
         'Fix that line. Usual causes: a misspelt method (offset, turn, grow, alpha, draw), a part that was not returned from build() so `f.refs` does not have it, or an index past the end of a list.', { t, ...(line ? { line } : {}) });
     };
+    const NO_HERO_FIX = 'Call .hero() on that part: `k.box(...).name("lid").hero()`. If the drawing is meant to be a still that answers nothing, say so in the definition: `hero: false`.';
+    // update() asked f.hover / f.press / f.on / f.clicks about a hero and the figure has none: the engine refuses the
+    // question, but the cause is the missing .hero(), not update(). Report the cause, once.
+    if (info.error && !info.heroes.length && !def.still && /^rasm: f\.(?:hover|press|on|clicks)\(/.test(info.error)) {
+      add('structure.hero', 'structure', 'fail', 'No hero part', `Every figure has one hero: the part that carries the message, takes the accent colour and answers the pointer. No part is marked, and update() asks about one, which stops it at once:\n${info.error}`, NO_HERO_FIX, { measured: 0, expected: 'one hero' });
+      return finish();
+    }
     if (info.error) { updateThrew(info.error, rest); return finish(); }
 
     const n = info.totals.parts;
@@ -372,7 +379,7 @@ export async function verify(target, opts = {}) {
     const probes = new Map();
     if (def.still && info.heroes.length) add('structure.hero', 'structure', 'fail', 'The figure says `hero: false` but has a hero', `Heroes: ${quote(info.heroes.map((h) => h.id))}.`, 'Remove `hero: false` from the definition, or remove .hero() from the parts (use .accent() for colour without interaction).');
     else if (def.still) add('structure.hero', 'structure', 'pass', 'A still: no hero, by design (hero: false)');
-    else if (!info.heroes.length) add('structure.hero', 'structure', 'fail', 'No hero part', 'Every figure has one hero: the part that carries the message, takes the accent colour and answers the pointer. No part is marked.', 'Call .hero() on that part: `k.box(...).name("lid").hero()`. If the drawing is meant to be a still that answers nothing, say so in the definition: `hero: false`.', { measured: 0, expected: 'one hero' });
+    else if (!info.heroes.length) add('structure.hero', 'structure', 'fail', 'No hero part', 'Every figure has one hero: the part that carries the message, takes the accent colour and answers the pointer. No part is marked.', NO_HERO_FIX, { measured: 0, expected: 'one hero' });
     else {
       // Heroes whose ids differ only by a trailing number (key-0, key-1, ...) are ONE family of identical parts that
       // each answer on their own, like the keys of a keypad. A family counts as one hero.

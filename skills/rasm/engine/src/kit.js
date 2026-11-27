@@ -53,8 +53,8 @@ export class Part {
     this.heroOwn = false;          // hero() was called on this very part (it is in fig.heroes)
     this.heroCarried = false;      // the hero id and the accent come from a hero group this part is in
     this.fillMode = opts.stroke ? 'none' : 'auto';
-    this.toneForce = opts.tone || null;
-    this.dashes = opts.dash || null;
+    this.toneForce = opts.tone === undefined || opts.tone === null ? null : toneName(opts.tone, 'the tone option');
+    this.dashes = dashes(opts.dash, undefined, 'the dash option');
     this.widthScale = 1;
     this.patternOpt = undefined;      // undefined = style default, false = off, object = override
     this.introOpt = null;
@@ -204,7 +204,7 @@ export class Part {
   /** A unique name. Named parts are passed to `update` as `f.parts.<name>` and appear in the verify report. */
   name(id) {
     this.made('name');
-    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/i.test(id)) throw new Error(`rasm: a part name must start with a letter and then use only letters, digits and dashes (for example "lid" or "key-2"), got ${say(id)}.`);
+    if (typeof id !== 'string' || !NAME.test(id)) throw new Error(`rasm: a part name must start with a letter and then use only letters, digits and dashes (for example "lid" or "key-2"), got ${say(id)}.`);
     if (this.fig.named.has(id) && this.fig.named.get(id) !== this) throw new Error(`rasm: two parts are both named "${id}". Names must be unique.`);
     if (this.id) this.fig.named.delete(this.id);
     this.id = id; this.fig.named.set(id, this);
@@ -220,6 +220,7 @@ export class Part {
    */
   hero(id) {
     this.made('hero');
+    if (id !== undefined && (typeof id !== 'string' || !NAME.test(id))) throw new Error(`rasm: hero() takes an id such as "lid" or "key-2" (it starts with a letter, then letters, digits and dashes), or nothing to use the part's name; got ${say(id)}.`);
     const hid = id || this.id;
     if (!hid) throw new Error('rasm: hero() needs an id, or name the part first: .name("lid").hero().');
     if (this.kind === 'stroke') throw new Error(`rasm: ${this.label()} is a stroke (lines only), so it cannot be the hero: the pointer hits faces, and a stroke has none. Make it a solid (k.face(shape) is a flat one, with the same outline), or put it in a group with a solid and call .hero() on the group.`);
@@ -247,7 +248,16 @@ export class Part {
    * What the faces are painted with: 'auto' (the style decides), 'plate', 'none' (see-through, hides nothing),
    * 'ink' (solid dark), 'accent', or a '#rrggbb' colour.
    */
-  fillWith(mode) { this.made('fillWith'); if (mode === 'none') this.noFaces('fillWith(\'none\')'); this.fillMode = mode; if (mode === 'none') this.occlude = false; return this; }
+  fillWith(mode) {
+    this.made('fillWith');
+    if (!FILLS.includes(mode) && !(typeof mode === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(mode))) {
+      const near = typeof mode === 'string' ? closest(mode, FILLS) : null;
+      throw new Error(`rasm: fillWith(${typeof mode === 'string' ? JSON.stringify(mode) : say(mode)}) is not a fill.${near ? ` Did you mean '${near}'?` : ''} Fills: 'auto' (the style decides), 'plate', 'none', 'ink', 'accent', or one fixed colour written '#rrggbb'.`);
+    }
+    if (mode === 'none') this.noFaces('fillWith(\'none\')');
+    this.fillMode = mode; this.occlude = mode !== 'none';
+    return this;
+  }
   /** Lines only: no faces, so the part hides nothing behind it. */
   ghost() { this.made('ghost'); this.noFaces('ghost()'); this.fillMode = 'none'; this.occlude = false; return this; }
   /** A hero keeps its faces: they are what the pointer hits. */
@@ -255,21 +265,42 @@ export class Part {
     if (this.heroOwn && this.kind === 'solid') throw new Error(`rasm: ${this.label()} is the hero, so ${call} is refused: it would take away the faces, and the pointer hits faces. Keep its faces, or make a group of this part and a solid and call .hero() on the group.`);
   }
   /** Force every line of the part to one tone: contour, crease, detail, guide, accent or ink. */
-  tone(name) {
-    this.made('tone');
-    if (!TONES.includes(name)) throw new Error(`rasm: there is no tone "${name}". Tones: ${TONES.join(', ')}.`);
-    this.toneForce = name; return this;
-  }
-  /** Dashed lines: dash and gap lengths in CSS px. dash(0) makes them solid again. */
-  dash(d = 6, gap = d * 0.8) { this.made('dash'); this.dashes = d > 0 ? [d, gap] : null; return this; }
+  tone(name) { this.made('tone'); this.toneForce = toneName(name, '.tone()'); return this; }
+  /** Dashed lines: dash and gap lengths in CSS px (the gap defaults to 0.8 of the dash). dash(0) makes them solid again. */
+  dash(d = 6, gap) { this.made('dash'); this.dashes = dashes(d, gap, '.dash()'); return this; }
   /** Line width multiplier for this part. */
-  weight(s) { this.made('weight'); this.widthScale = s; return this; }
+  weight(s) {
+    this.made('weight');
+    if (typeof s !== 'number' || !(s > 0) || !Number.isFinite(s)) throw new Error(`rasm: .weight() takes a number above 0 that multiplies the line width (1 is the style's own, 2 is twice as heavy), got ${say(s)}.`);
+    this.widthScale = s; return this;
+  }
   /**
-   * Wall print or hatching, for styles that have one. false switches it off for this part.
-   * bits: { band: [z0, z1], cell, density, cells, edge, type: 'bits' | 'digits' | 'cells' | 'dots' }.
-   * sketch: { spacing, angle, width, jitter }. See references/styles.md.
+   * Wall print or hatching, for styles that have one. false switches it off for this part; true is the style's own.
+   * bits: { band: [z0, z1], cell, density, cells, edge, alpha, type: 'bits' | 'digits' | 'cells' | 'dots' }.
+   * sketch: { spacing, angle, width, jitter, alpha }. See references/styles.md.
    */
-  pattern(opt) { this.made('pattern'); this.patternOpt = opt; return this; }
+  pattern(opt) {
+    this.made('pattern');
+    if (opt === true || opt === undefined) { this.patternOpt = undefined; return this; }
+    if (opt !== false) {
+      if (!opt || typeof opt !== 'object' || Array.isArray(opt)) throw new Error(`rasm: .pattern() takes false (no print or hatching on this part) or settings such as { band: [0.1, 0.3] } or { type: 'digits' }, got ${say(opt)}.`);
+      for (const key of Object.keys(opt)) {
+        if (PATTERN_KEYS.includes(key)) continue;
+        const near = closest(key, PATTERN_KEYS);
+        throw new Error(`rasm: .pattern() has an unknown setting "${key}".${near ? ` Did you mean "${near}"?` : ''} Settings: ${PATTERN_KEYS.join(', ')}.`);
+      }
+      if (opt.type !== undefined && !(typeof opt.type === 'string' && Object.hasOwn(PATTERN_ID, opt.type))) throw new Error(`rasm: there is no pattern type ${typeof opt.type === 'string' ? `"${opt.type}"` : say(opt.type)}. Types: bits, digits, cells, dots (the print of the bits style) and hatch (the sketch style).`);
+      if (opt.band !== undefined && !(Array.isArray(opt.band) && opt.band.length === 2 && opt.band.every((v) => typeof v === 'number' && Number.isFinite(v)) && opt.band[1] > opt.band[0])) throw new Error(`rasm: .pattern() band must be [z0, z1], two heights in the part's own space with z1 above z0, got ${say(opt.band)}.`);
+      for (const key of ['cell', 'density', 'cells', 'edge', 'alpha', 'spacing', 'angle', 'width', 'jitter']) {
+        const v = opt[key];
+        if (v === undefined) continue;
+        const ok = typeof v === 'number' && Number.isFinite(v) && (key === 'angle' || v >= 0) && (!['density', 'cells', 'alpha'].includes(key) || v <= 1) && (!['cell', 'spacing', 'width'].includes(key) || v > 0);
+        if (!ok) throw new Error(`rasm: .pattern() ${key} must be a number${['density', 'cells', 'alpha'].includes(key) ? ' from 0 to 1' : key === 'angle' ? ' of degrees' : ['cell', 'spacing', 'width'].includes(key) ? ' above 0' : ', zero or more'}, got ${say(v)}.`);
+      }
+    }
+    this.patternOpt = opt === false ? false : { ...opt };
+    return this;
+  }
   /** How this part enters: { type, delay, dur, from: [x, y, z], dist }. type 'none' shows it from the first frame. */
   intro(opt) {
     this.made('intro');
@@ -283,7 +314,7 @@ export class Part {
    */
   hide(h = true) { this.made('hide'); this.hidden = !!h; return this; }
   /** Lines fade out with distance from the part's origin (used by floor grids). */
-  fade(radius) { this.made('fade'); this.fadeRadius = radius; return this; }
+  fade(radius) { this.made('fade'); this.fadeRadius = num(radius, '.fade() radius'); return this; }
 
   // ------------------------------------------------------------ tree
 
@@ -296,18 +327,21 @@ export class Part {
    */
   add(...kids) {
     this.made('add');
-    for (const k of kids.flat()) {
-      if (!(k instanceof Part)) throw new Error(`rasm: add() takes parts, got ${say(k)}.`);
-      if (k === this || k.holds(this)) throw new Error(`rasm: add() cannot put ${k.label()} inside ${k === this ? 'itself' : `${this.label()}, which is one of its own children`}.`);
-      if (k.parent === this) continue;
-      const place = k.stood ? k.worldMatrix() : null;
-      if (k.parent) { k.parent.children.splice(k.parent.children.indexOf(k), 1); k.node.removeFromParent(); }
-      k.parent = this; this.children.push(k); this.body.add(k.node);
-      if (place) k.setWorldMatrix(place);
-      // a part that joins a hero group becomes the hero with it; one that leaves gives the look back
-      k.carryHero(this.heroCarried || (this.heroOwn && this.kind === 'group') ? this.heroId : null);
-    }
+    for (const k of kids.flat()) this.adopt(k, k instanceof Part && k.stood);
     return this;
+  }
+
+  /** Make `k` a child. `keepPlace`: it stays where it is in the world; otherwise its coordinates are read in this part's space. */
+  adopt(k, keepPlace) {
+    if (!(k instanceof Part)) throw new Error(`rasm: add() takes parts, got ${say(k)}.`);
+    if (k === this || k.holds(this)) throw new Error(`rasm: add() cannot put ${k.label()} inside ${k === this ? 'itself' : `${this.label()}, which is one of its own children`}.`);
+    if (k.parent === this) return;
+    const place = keepPlace ? k.worldMatrix() : null;
+    if (k.parent) { k.parent.children.splice(k.parent.children.indexOf(k), 1); k.node.removeFromParent(); }
+    k.parent = this; this.children.push(k); this.body.add(k.node);
+    if (place) k.setWorldMatrix(place);
+    // a part that joins a hero group becomes the hero with it; one that leaves gives the look back
+    k.carryHero(this.heroCarried || (this.heroOwn && this.kind === 'group') ? this.heroId : null);
   }
 
   /** Is `other` this part's child, grandchild ...? */
@@ -515,6 +549,80 @@ function numberHint(v) {
   return '';
 }
 
+const NAME = /^[a-z][a-z0-9-]*$/i;
+const FILLS = ['auto', 'plate', 'none', 'ink', 'accent'];
+const PLANES = ['xy', 'xz', 'yz'];
+const PATTERN_KEYS = ['type', 'band', 'cell', 'density', 'cells', 'edge', 'alpha', 'spacing', 'angle', 'width', 'jitter'];
+
+/** The known word closest to `word`, when it is close enough to be a typo of it (two letters swapped count as one slip). */
+export function closest(word, known) {
+  const dist = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+    return d[a.length][b.length];
+  };
+  const best = known.map((k) => [dist(String(word).toLowerCase(), k.toLowerCase()), k]).sort((a, b) => a[0] - b[0])[0];
+  return best && best[0] <= (String(word).length <= 4 ? 1 : 2) ? best[1] : null;
+}
+
+/** A tone name, or an error that lists the tones. `what` says where it was written: '.tone()' or 'the tone option'. */
+function toneName(name, what) {
+  if (TONES.includes(name)) return name;
+  const near = typeof name === 'string' ? closest(name, TONES) : null;
+  throw new Error(`rasm: ${what === '.tone()' ? 'there is no tone' : `${what}: there is no tone`} ${typeof name === 'string' ? `"${name}"` : say(name)}.${near ? ` Did you mean "${near}"?` : ''} Tones: ${TONES.join(', ')}.`);
+}
+
+/** [dash, gap] in CSS px, or null for solid lines. Takes a dash length (and a gap), [dash, gap], true or false. */
+function dashes(d, gap, what) {
+  if (Array.isArray(d) && gap === undefined) [d, gap] = d;
+  if (d === undefined || d === null || d === false || d === 0) return null;
+  if (d === true) d = 6;
+  if (typeof d !== 'number' || !(d > 0) || !Number.isFinite(d)) throw new Error(`rasm: ${what}: the dash length must be a number of CSS px, zero or more (0 or false makes the lines solid), got ${say(d)}.`);
+  if (gap === undefined) gap = d * 0.8;
+  if (typeof gap !== 'number' || !(gap > 0) || !Number.isFinite(gap)) throw new Error(`rasm: ${what}: the gap between dashes must be a number of CSS px above 0, got ${say(gap)}.`);
+  return [d, gap];
+}
+
+/** The plane a flat thing lies in, or an error that lists the three. */
+function planeOf(opts, maker) {
+  const plane = opts.plane === undefined ? 'xy' : opts.plane;
+  if (!PLANES.includes(plane)) throw new Error(`rasm: ${maker}() plane must be 'xy' (lying flat, facing up), 'xz' (upright, facing the front) or 'yz' (upright, facing right), got ${typeof plane === 'string' ? JSON.stringify(plane) : say(plane)}.`);
+  return plane;
+}
+
+/** Refuse an option the maker does not have: a misspelt one would be ignored without a word. */
+function onlyOptions(opts, known, maker) {
+  if (opts === undefined) return {};
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) throw new Error(`rasm: ${maker}() takes its options as an object such as { ${known[0]}: ... }, got ${say(opts)}.`);
+  for (const key of Object.keys(opts)) {
+    if (known.includes(key)) continue;
+    const near = closest(key, known);
+    throw new Error(`rasm: ${maker}() has no option "${key}".${near ? ` Did you mean "${near}"?` : ''} Options: ${known.join(', ')}.`);
+  }
+  return opts;
+}
+
+/** What the callback of grid() or ringOf() returned: a part, or null for an empty place. Anything else is a slip. */
+function returned(part, maker, where, example) {
+  if (part instanceof Part) return part;
+  if (part === null) return null;
+  throw new Error(`rasm: ${maker}(): the function must return the part it makes (it returned ${say(part)} for ${where}). Write ${example}, or end the function with \`return part;\`. Return null to leave a place empty.`);
+}
+
+/** A list of at least `least` points [x, y] or [x, y, z] with finite numbers, as [x, y, z] triples. */
+function points3(points, maker, least = 2) {
+  if (!Array.isArray(points) || points.length < least) throw new Error(`rasm: ${maker}() needs at least ${least} points [x, y, z], got ${Array.isArray(points) ? `${points.length}` : say(points)}.`);
+  return points.map((p, i) => {
+    const ok = Array.isArray(p) && (p.length === 2 || p.length === 3) && p.every((v) => typeof v === 'number' && Number.isFinite(v));
+    if (!ok) throw new Error(`rasm: ${maker}(): point ${i + 1} must be [x, y, z] with finite numbers, got ${say(p)}.`);
+    return [p[0], p[1], p[2] ?? 0];
+  });
+}
+
 function num(v, what) {
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`rasm: ${what} must be a finite number, got ${say(v)}.${numberHint(v)}`);
   return v;
@@ -626,38 +734,74 @@ export function createKit(fig) {
       return solid(mapped, { ...opts, decal: true });
     },
     /** Lines only: a polyline through 3D points. opts: { closed, tone, dash }. */
-    stroke(points, opts = {}) {
-      if (!Array.isArray(points) || points.length < 2) throw new Error('rasm: stroke() needs at least 2 points [x, y, z].');
-      return new Part(fig, { strokes: [{ points: points.map((p) => [p[0], p[1], p[2] ?? 0]), closed: !!opts.closed }] }, { ...opts, stroke: true });
+    stroke(points, opts) {
+      const o = onlyOptions(opts, ['closed', 'tone', 'dash'], 'stroke');
+      return new Part(fig, { strokes: [{ points: points3(points, 'stroke'), closed: !!o.closed }] }, { tone: o.tone, dash: o.dash, stroke: true });
     },
-    /** Lines only: the outline of a 2D shape (and its holes) in a plane ('xy', 'xz' or 'yz'). */
-    outline(shape, opts = {}) {
-      const plane = opts.plane || 'xy';
+    /** Lines only: the outline of a 2D shape (and its holes) in a plane ('xy', 'xz' or 'yz'). opts: { plane, tone, dash }. */
+    outline(shape, opts) {
+      const o = onlyOptions(opts, ['plane', 'tone', 'dash'], 'outline');
+      if (!(shape instanceof S2.Shape2)) throw new Error(`rasm: outline() needs a 2D shape made with k.rect, k.rrect, k.circle, k.poly, k.path ..., got ${say(shape)}.`);
+      const plane = planeOf(o, 'outline');
       const to3 = plane === 'xy' ? ([x, y]) => [x, y, 0] : plane === 'xz' ? ([x, y]) => [x, 0, y] : ([x, y]) => [0, x, y];
-      return new Part(fig, { strokes: shape.loops.map((l) => ({ points: l.map(to3), closed: true })) }, { ...opts, stroke: true });
+      return new Part(fig, { strokes: shape.loops.map((l) => ({ points: l.map(to3), closed: true })) }, { tone: o.tone, dash: o.dash, stroke: true });
     },
-    /** Several strokes as one part: [{ points, closed }, ...] or [[p, p, ...], ...]. */
-    strokes(list, opts = {}) {
-      const strokes = list.map((s) => (Array.isArray(s) ? { points: s, closed: false } : s)).map((s) => ({ points: s.points.map((p) => [p[0], p[1], p[2] ?? 0]), closed: !!s.closed }));
-      return new Part(fig, { strokes }, { ...opts, stroke: true });
+    /** Several strokes as one part: [{ points, closed }, ...] or [[p, p, ...], ...]. opts: { tone, dash }. */
+    strokes(list, opts) {
+      const o = onlyOptions(opts, ['tone', 'dash'], 'strokes');
+      if (!Array.isArray(list) || !list.length) throw new Error(`rasm: strokes() needs a list of strokes, each a list of points or { points, closed }, got ${say(list)}.`);
+      const strokes = list.map((s, i) => {
+        const one = Array.isArray(s) ? { points: s, closed: false } : s;
+        if (!one || typeof one !== 'object') throw new Error(`rasm: strokes(): stroke ${i + 1} must be a list of points or { points, closed }, got ${say(s)}.`);
+        return { points: points3(one.points, `strokes(): stroke ${i + 1} of strokes`), closed: !!one.closed };
+      });
+      return new Part(fig, { strokes }, { tone: o.tone, dash: o.dash, stroke: true });
     },
 
     // ---- structure
+    /** An empty part that holds others: k.group(a, b), or k.group() and .add() later. */
     group(...kids) { const g = new Part(fig, null); if (kids.length) g.add(...kids); return g; },
-    /** Call make(i, j, x, y) for an nx by ny grid spaced dx, dy and centred on the origin. Each returned part is moved to its cell. */
+    /**
+     * An nx by ny grid of parts, spaced dx and dy and centred on the group's origin.
+     * make(i, j, x, y) builds the part of one cell and returns it; the grid then puts it on its cell by setting the
+     * part's x and y (its height, rotation and scale are kept). So the part needs no placing in x and y at all; if
+     * make does place it with the x and y it is handed, it lands on the same cell, once. Return null to leave a cell
+     * empty. To shift a part inside its cell, return a group that holds it.
+     */
     grid(nx, ny, dx, dy, make) {
+      for (const [n, name] of [[nx, 'nx'], [ny, 'ny']]) if (!Number.isInteger(n) || n < 1) throw new Error(`rasm: grid() ${name} must be a whole number of cells, 1 or more, got ${say(n)}. Write k.grid(nx, ny, dx, dy, (i, j) => part).`);
+      num(dx, 'grid() dx'); num(dy, 'grid() dy');
+      if (typeof make !== 'function') throw new Error(`rasm: grid() needs a function that makes the part of one cell, k.grid(nx, ny, dx, dy, (i, j) => part), got ${say(make)}.`);
       const g = new Part(fig, null);
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
         const x = (i - (nx - 1) / 2) * dx, y = (j - (ny - 1) / 2) * dy;
-        const p = make(i, j, x, y);
-        if (p instanceof Part) { p.move(x, y, 0); g.add(p); }
+        const p = returned(make(i, j, x, y), 'grid', `cell ${i}, ${j}`, '(i, j) => k.box(...)');
+        if (!p) continue;
+        g.add(p);
+        p.pos = [x, y, p.pos[2]]; p.sync();
       }
       return g;
     },
-    /** `count` copies of what make(i, angleDeg) returns, turned around the vertical axis. */
+    /**
+     * `count` parts in a ring around the vertical axis of the group's origin: make(i, angle) builds one part, and the
+     * ring turns it about that axis by its angle, i / count of a full turn (angle is handed over in degrees, for
+     * reference). Build every part in the same place, away from the axis, and they come out evenly round a circle:
+     * k.ringOf(6, () => k.box(0.4, 0.4, 1).at(2, 0, 0)). Return null to leave a place empty.
+     */
     ringOf(count, make) {
+      if (!Number.isInteger(count) || count < 1) throw new Error(`rasm: ringOf() needs the number of parts, a whole number of 1 or more, got ${say(count)}. Write k.ringOf(n, (i) => part).`);
+      if (typeof make !== 'function') throw new Error(`rasm: ringOf() needs a function that makes one part, k.ringOf(n, (i) => part), got ${say(make)}.`);
       const g = new Part(fig, null);
-      for (let i = 0; i < count; i++) { const p = make(i, (i / count) * 360); if (p instanceof Part) g.add(p); }
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * 360;
+        const p = returned(make(i, angle), 'ringOf', `part ${i}`, '(i) => k.box(...).at(2, 0, 0)');
+        if (!p) continue;
+        // each part hangs in a holder that is turned about z: its own position, rotation and pivot stay its own
+        const spoke = new Part(fig, null);
+        spoke.rotation = [0, 0, angle]; spoke.sync();
+        g.add(spoke);
+        spoke.adopt(p, false);
+      }
       return g;
     },
   };

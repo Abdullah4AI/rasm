@@ -51,6 +51,18 @@ describe('verify, in the browser', { skip: noBrowser }, () => {
     assert.match(second, /Where: figure\.js line 10\./, 'the call is on line 10 of the author\'s file (the engine line that threw is 800 lines further down)');
   });
 
+  test('no hero, and update() asks about one: the report names the cause once, not the error it led to', (t) => {
+    const dir = scratch(t);
+    figure(dir, 'no-hero', `${HEAD}${BUILD.replace(".name('knob').hero()", ".name('knob')")}  update(f) {\n    f.refs.knob.offset(0, 0, 0.05 * f.hover('knob'));\n  },\n};\n`);
+    const r = rasm(['verify', 'no-hero', '--quick'], { cwd: dir });
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.out, /FAIL {2}No hero part {3}\(structure\.hero\)/);
+    assert.match(r.out, /rasm: f\.hover\("knob"\): there is no hero "knob".*Heroes of this figure: none \(call \.hero\(\) on a part in build\(k\)\)/);
+    assert.match(r.out, /Fix: Call \.hero\(\) on that part/);
+    assert.match(r.out, / 1 failures/);
+    assert.doesNotMatch(r.out, /structure\.update/);
+  });
+
   test('a run with --styles is stamped as partial, and a full run is not', (t) => {
     const dir = scratch(t);
     assert.equal(rasm(['new', 'fig'], { cwd: dir }).code, 0);

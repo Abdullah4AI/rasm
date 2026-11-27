@@ -39,3 +39,24 @@ test('api.md, Tree: a child stands on its parent in either order, and at() is re
   assert.match(group, /ends at 0, 0\.7, 2\.6/);
   assert.deepEqual(box(made.vars.head), [-0.5, 0.2, 2.6, 0.5, 1.2, 3.6], 'the box is centred on x 0, y 0.7 and stands at z 2.6');
 });
+
+test('api.md, Rotation order: the worked example does what its comments say', () => {
+  const block = blocks.find((b) => b.includes('const rolled'));
+  assert.ok(block, 'the block with the post that is laid down');
+  const { vars } = run(block, 'the rotation block');
+  const r = (part) => box(part).map((v) => Math.round(v * 1000) / 1000);
+  assert.deepEqual(r(vars.post), [-0.2, -3, -0.2, 0.2, 0, 0.2], 'laid down: y from -3 to 0');
+  const rolled = r(vars.rolled);
+  assert.deepEqual([rolled[1], rolled[4]], [-3, 0], 'rot(90, 0, 30) still points to the front: it only rolled');
+  assert.ok(rolled[3] - rolled[0] < 0.6, `and it is no wider than a rolled post: ${rolled}`);
+  const aimed = r(vars.aimed);
+  assert.ok(aimed[3] > 1.6 && aimed[1] > -2.75 && aimed[1] < -2.65, `rot(90, 30, 0) is aimed towards +x: ${aimed}`);
+  assert.deepEqual(r(vars.nested), aimed, 'the nested group gives the same pose');
+
+  // turn() adds to the rest angles
+  const { k, fig } = nodeKit();
+  const laid = k.box(0.4, 0.4, 3).rot(90, 0, 0);
+  fig.phase = 'update';
+  laid.turn(0, 0, 30).sync();
+  assert.deepEqual(box(laid).map((v) => Math.round(v * 1000) / 1000), rolled, 'turn(0, 0, 30) on the laid-down post rolls it');
+});

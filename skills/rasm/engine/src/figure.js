@@ -5,7 +5,7 @@ import { Scene, OrthographicCamera, Vector3, Raycaster, Vector2, MathUtils, Matr
 import { Pipeline, LAYER } from './render.js';
 import { sharedLineUniforms, TONE } from './lines.js';
 import { sharedFillUniforms } from './fills.js';
-import { Part, createKit, PATTERN_ID } from './kit.js';
+import { Part, createKit, PATTERN_ID, closest } from './kit.js';
 import { resolveLook, STYLE_NAMES, DEFAULT_ACCENT, hex, toHex } from './styles.js';
 import { States, introPose, ramp, pulse, clamp, lerp, EASE } from './anim.js';
 import { attachPointer, watchVisibility, ORBIT } from './interact.js';
@@ -30,21 +30,6 @@ const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 /** A value as it should read in a message: strings quoted, so "front" cannot pass for a name the engine knows. */
 const show = (v) => { if (typeof v === 'function') return 'a function'; if (v === undefined) return 'undefined'; if (typeof v === 'number') return String(v); let t; try { t = JSON.stringify(v); } catch { t = String(v); } return t.length > 80 ? t.slice(0, 77) + '...' : t; };
-
-/** The known word closest to `word`, when it is close enough to be a typo of it (two letters swapped count as one slip). */
-function closest(word, known) {
-  const dist = (a, b) => {
-    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array(b.length).fill(0)]);
-    for (let j = 1; j <= b.length; j++) d[0][j] = j;
-    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-    }
-    return d[a.length][b.length];
-  };
-  const best = known.map((k) => [dist(String(word).toLowerCase(), k.toLowerCase()), k]).sort((a, b) => a[0] - b[0])[0];
-  return best && best[0] <= (String(word).length <= 4 ? 1 : 2) ? best[1] : null;
-}
 
 /** Refuse a setting the engine does not know: a misspelt key would otherwise be ignored without a word. */
 function onlyKeys(obj, known, what) {
