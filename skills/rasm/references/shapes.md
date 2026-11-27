@@ -218,6 +218,7 @@ k.mesh(k.geo.mergeGeos([bent, k.geo.mapGeo(k.geo.sphere(0.3), (x, y, z) => [x + 
 | a bent pipe | `k.tube(k.polyline([[0, 0, 0], [0, 0, 2], [2, 0, 2]], { round: 0.5 }), 0.2, { smooth: false })` |
 | a bent hollow pipe | `k.sweep(k.ring(0.3, 0.22), k.polyline([[0, 0, 0], [0, 0, 2], [2, 0, 2]], { round: 0.6 }), { smooth: false })` |
 | a cup, bowl or vase with a wall | `k.lathe([[0, 0], [1, 0], [1.2, 1.5], [1.1, 1.5], [0.9, 0.1], [0, 0.1]])` |
+| a smooth vase or teapot body from a few points | `k.lathe(k.smooth([[0, 0], [0.8, 0], [1.2, 0.6], [0.9, 1.6], [0.5, 2], [0.6, 2.3], [0, 2.3]]))` |
 | a handle | `k.tube(k.arc(0.5, -90, 90, { plane: 'xz', at: [1.1, 0, 0.8] }), 0.08)` |
 | a spring | `k.tube(k.helix(0.5, 0.3, 6), 0.06)` |
 | a flat spiral | `k.tube(k.helix(0.1, 0, 4, { r2: 1.2 }), 0.04).sit()` |
