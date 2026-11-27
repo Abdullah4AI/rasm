@@ -188,15 +188,23 @@ export class Part {
 
   /** Move the rest position by a world-space vector (converted into the parent's space). */
   shiftWorld(wx, wy, wz) {
-    const parent = this.node.parent;
-    const a = new Vector3(0, 0, 0), b = new Vector3(wx, wy, wz);
-    if (parent) {
-      parent.updateWorldMatrix(true, false);
-      const inv = new Matrix4().copy(parent.matrixWorld).invert();
-      a.applyMatrix4(inv); b.applyMatrix4(inv);
-    }
-    this.pos = [this.pos[0] + b.x - a.x, this.pos[1] + b.y - a.y, this.pos[2] + b.z - a.z];
+    this.node.parent?.updateWorldMatrix(true, false);
+    const [x, y, z] = this.toParent(wx, wy, wz);
+    this.pos = [this.pos[0] + x, this.pos[1] + y, this.pos[2] + z];
     return this.sync();
+  }
+
+  /**
+   * A world-space vector (a direction with a length, not a point) as the same vector in the parent's space.
+   * The parent's world matrix must be up to date.
+   */
+  toParent(wx, wy, wz) {
+    const parent = this.node.parent;
+    if (!parent) return [wx, wy, wz];
+    const inv = new Matrix4().copy(parent.matrixWorld).invert();
+    const a = new Vector3(0, 0, 0).applyMatrix4(inv), b = new Vector3(wx, wy, wz).applyMatrix4(inv);
+    const v = [b.x - a.x, b.y - a.y, b.z - a.z];
+    return v.every(Number.isFinite) ? v : [wx, wy, wz];   // a parent scaled to nothing has no space of its own
   }
 
   // ------------------------------------------------------------ build-time: identity and look

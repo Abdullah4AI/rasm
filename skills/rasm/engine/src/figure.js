@@ -17,6 +17,7 @@ const VIEWS = { iso: [-45, 35.264], dimetric: [-45, 30], low: [-45, 20], high: [
 const INTROS = ['assemble', 'trace', 'wipe', 'pop', 'fade', 'rise', 'none'];
 const DEF_KEYS = ['id', 'title', 'style', 'accent', 'theme', 'camera', 'stage', 'intro', 'duration', 'build', 'states', 'on', 'update', 'demo', 'cursor', 'fit', 'aspect', 'seed', 'hero'];
 
+const NO_LIFT = [0, 0, 0];
 const THEMES = ['auto', 'light', 'dark'];
 const EVENTS = ['hover', 'leave', 'down', 'up', 'click'];
 // what an author who guessed a handler name most likely meant
@@ -754,9 +755,18 @@ export class Figure {
       const wiped = draw < 0.9999 && p.kind === 'solid' ? ramp(draw, 0.5, 1, 'linear') : 1;
       let mode = draw < 0.9999 ? (p.kind === 'stroke' ? 1 : 2) : 0, shared = null;
       const rec = p.introRec;
+      let lift = up.lift;   // how far the intro of a part above this one in the tree is carrying it, in world space
       if (rec && rec.type !== 'none') {
         const pose = introPose(introT, rec);
-        d.x += pose.dx; d.y += pose.dy; d.z += pose.dz;
+        // The travel of an intro is a vector in the world ("from above"), and each part travels its own: a child
+        // must not also ride the travel of the part it stands on, or it starts further out than the frame has room
+        // for. So the child gets its own travel minus what already carries it, turned into its parent's space.
+        const wx = pose.dx - lift[0], wy = pose.dy - lift[1], wz = pose.dz - lift[2];
+        if (wx || wy || wz) {
+          const [lx, ly, lz] = p.parent === this.root ? [wx, wy, wz] : p.toParent(wx, wy, wz);
+          d.x += lx; d.y += ly; d.z += lz;
+        }
+        lift = [pose.dx, pose.dy, pose.dz];
         d.sx *= pose.scale; d.sy *= pose.scale; d.sz *= pose.scale;
         alpha *= pose.opacity; solid = solid && pose.solid;
         if (pose.reveal < 0.9999) {
@@ -774,6 +784,8 @@ export class Figure {
       if (p.isGuide && !p.guideOn) { alpha = 0; base = 0; }
       if (p.isGuide && !p.isFootprint) alpha *= this.look.stage.grid;
       p.sync();
+      // children ask where their parent is in this frame (see the intro's travel above)
+      if (p.children.length && p !== this.root) { p.node.updateWorldMatrix(false, false); p.turnNode.updateWorldMatrix(false, false); p.body.updateWorldMatrix(false, false); }
       // a part that is only waiting for its intro may already hide what is behind it (never on a see-through plate)
       const ghost = alpha <= 0.002 && base > 0.002 && !!solid && !this.transparent && !p.isGuide;
       p.node.visible = alpha > 0.002 || ghost;
@@ -802,10 +814,10 @@ export class Figure {
         if (p.glowLook !== this.look) { p.glowLook = this.look; p.glows = p.fill.layers.isEnabled(LAYER.glow); }
         if (p.glows) { if (colour > 0.004) p.fill.layers.enable(LAYER.glow); else p.fill.layers.disable(LAYER.glow); }
       }
-      const down = p === this.root ? { base: 1, alpha: 1, draw: 1, fill: 1, solid: 1 } : { base, alpha, draw, fill, solid };
+      const down = p === this.root ? { base: 1, alpha: 1, draw: 1, fill: 1, solid: 1, lift: NO_LIFT } : { base, alpha, draw, fill, solid, lift };
       for (const c of p.children) apply(c, down);
     };
-    apply(this.root, { base: 1, alpha: 1, draw: 1, fill: 1, solid: 1 });
+    apply(this.root, { base: 1, alpha: 1, draw: 1, fill: 1, solid: 1, lift: NO_LIFT });
     this.root.node.updateWorldMatrix(true, true);
     this.updatePatterns(t);
     this.updateFades();
