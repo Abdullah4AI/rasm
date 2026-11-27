@@ -1,0 +1,19 @@
+{
+  "figure": "retro-terminal",
+  "source": "sha256:f8432fc91f9da1b2ec447ce36466d32cc377077a69bab24fd09d617405e544bc",
+  "verifier": "0.1.0",
+  "engine": "0.1.0",
+  "when": "2026-11-27T13:58:23.145Z",
+  "result": "fail",
+  "counts": {
+    "pass": 27,
+    "warn": 0,
+    "fail": 1,
+    "skip": 0
+  },
+  "failed": [
+    "frames.in-frame:t=0.95s (intro)"
+  ],
+  "warned": [],
+  "skipped": []
+}

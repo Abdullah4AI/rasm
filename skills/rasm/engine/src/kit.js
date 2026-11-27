@@ -1,0 +1,412 @@
+// The kit: what a figure's `build(k)` uses to make parts. A Part is a solid (faces + lines), a stroke (lines only)
+// or an empty group. Parts form a tree; moving a part moves its children.
+//
+// Two kinds of calls on a Part:
+//   build time (in `build`)    at, on, sit, rot, scale, pivot, name, hero, fill, tone, dash ...  set the REST pose and look
+//   frame time (in `update`)   offset, turn, grow, alpha, draw                                   add to the rest pose for this frame only
+// Every frame starts again from the rest pose, so `update` is a pure function of the clock.
+
+import { Group, Mesh, BufferGeometry, BufferAttribute, Vector3, Matrix4, MathUtils } from '../three.js';
+import { analyze, segmentsOf, strokeSegments, SEG_STRIDE } from './edges.js';
+import { lineMesh, TONE } from './lines.js';
+import { fillMaterial } from './fills.js';
+import { LAYER } from './render.js';
+import * as S2 from './shapes.js';
+import * as S3 from './solids.js';
+
+const PATTERN_ID = { digits: 1, cells: 2, hatch: 3, dots: 4, bits: 5 };
+const TONES = Object.keys(TONE);
+const v3 = new Vector3();
+
+export class Part {
+  constructor(fig, geo = null, opts = {}) {
+    this.fig = fig;
+    this.id = null;
+    this.kind = geo ? (opts.stroke ? 'stroke' : 'solid') : 'group';
+    this.parent = null;
+    this.children = [];
+    this.pos = [0, 0, 0]; this.rotation = [0, 0, 0]; this.scl = [1, 1, 1]; this.piv = [0, 0, 0];
+    this.heroId = null; this.accented = false;
+    this.fillMode = opts.stroke ? 'none' : 'auto';
+    this.toneForce = opts.tone || null;
+    this.dashes = opts.dash || null;
+    this.widthScale = 1;
+    this.patternOpt = undefined;      // undefined = style default, false = off, object = override
+    this.introOpt = null;
+    this.hidden = false;
+    this.decal = !!opts.decal;
+    this.crease = opts.crease ?? 32;
+    this.fadeRadius = 0;
+    this.occlude = true;
+    this._d = null;
+    this.resetFrame();
+
+    this.node = new Group();       // rest position
+    this.turnNode = new Group();   // pivot, rotation, scale
+    this.body = new Group();       // geometry and children
+    this.node.add(this.turnNode); this.turnNode.add(this.body);
+    this.node.userData.part = this;
+
+    this.fill = null; this.lines = null; this.echo = null;
+    this.localPoints = null;       // Float32Array of points used for bounds
+    this.stats = { triangles: 0, segments: 0, degenerate: 0, open: 0, nonManifold: 0, nonFinite: 0 };
+    if (geo) this.setGeometry(geo, opts);
+    if (fig.root) fig.root.add(this);
+    fig.allParts.push(this);
+  }
+
+  // ------------------------------------------------------------ geometry
+
+  setGeometry(geo, opts = {}) {
+    const fig = this.fig;
+    let rows;
+    if (opts.stroke) {
+      const chunks = geo.strokes.map((s, i) => strokeSegments(s.points, { closed: s.closed, chainId: i }));
+      rows = concat(chunks);
+      const pts = [];
+      for (const s of geo.strokes) for (const p of s.points) pts.push(p[0], p[1], p[2]);
+      this.localPoints = Float32Array.from(pts);
+      this.stats.segments = rows.length / SEG_STRIDE;
+    } else {
+      const an = analyze(geo.positions, geo.indices, { crease: this.crease });
+      if (an.stats.triangles === 0) throw new Error('rasm: a solid has no triangles. Check its sizes: a width, height or radius is probably 0 or NaN.');
+      const n = an.tri.length;
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) pos.set(an.P.subarray(an.tri[i] * 3, an.tri[i] * 3 + 3), i * 3);
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(pos, 3));
+      g.setAttribute('normal', new BufferAttribute(an.normals, 3));
+      g.computeBoundingSphere();
+      const mat = fillMaterial(fig.fillUniforms);
+      if (this.decal) { mat.polygonOffsetFactor = 0.4; mat.polygonOffsetUnits = 0; }
+      this.fill = new Mesh(g, mat);
+      this.fill.userData.part = this;
+      this.body.add(this.fill);
+      const rim = (geo.rims || []).map((loop, i) => strokeSegments(loop, { closed: true, chainId: 1e4 + i }));
+      // rim strokes behave like creases: give them kind HARD-like tone by tagging them as marks in the crease tone
+      rows = concat([segmentsOf(an), ...rim]);
+      this.rimStart = segmentsOf(an).length / SEG_STRIDE;
+      this.localPoints = an.P;
+      this.stats = { ...an.stats, segments: rows.length / SEG_STRIDE };
+      this.zRange = [an.bounds.min[2], an.bounds.max[2]];
+    }
+    this.lines = lineMesh(rows, fig.lineUniforms, opts.stroke ? TONE.detail : TONE.crease);
+    this.lines.layers.set(LAYER.line);
+    this.echo = new Mesh(this.lines.geometry, this.lines.material.clone());
+    // the clone must keep pointing at the figure's shared uniforms
+    for (const key of Object.keys(fig.lineUniforms)) this.echo.material.uniforms[key] = fig.lineUniforms[key];
+    this.echo.material.uniforms.uPass = { value: 1 };
+    this.echo.frustumCulled = false;
+    this.echo.layers.set(LAYER.line);
+    this.echo.visible = false;
+    this.body.add(this.lines, this.echo);
+    return this;
+  }
+
+  // ------------------------------------------------------------ build-time: pose
+
+  /** Rest position of the part's origin, in its parent's space. Solids stand on their origin. */
+  at(x = 0, y = 0, z = 0) { this.pos = [num(x, 'at x'), num(y, 'at y'), num(z, 'at z')]; return this.sync(); }
+  move(dx = 0, dy = 0, dz = 0) { this.pos = [this.pos[0] + dx, this.pos[1] + dy, this.pos[2] + dz]; return this.sync(); }
+  /** Rest rotation in degrees about the x, y and z axes (applied in that order), around the pivot. */
+  rot(rx = 0, ry = 0, rz = 0) { this.rotation = [num(rx, 'rot x'), num(ry, 'rot y'), num(rz, 'rot z')]; return this.sync(); }
+  scale(sx = 1, sy = sx, sz = sx) { this.scl = [sx, sy, sz]; return this.sync(); }
+  /** The point (in the part's own space) that rotation and scale happen around. Default: the origin. */
+  pivot(x = 0, y = 0, z = 0) { this.piv = [x, y, z]; return this.sync(); }
+
+  /** Lift or lower the part so its lowest point rests at world height z. */
+  sit(z = 0) {
+    const b = this.bounds();
+    return this.shiftWorld(0, 0, z - b.min[2]);
+  }
+
+  /** Stand this part on top of `other`, centred on it, then shifted by (dx, dy). */
+  on(other, dx = 0, dy = 0) {
+    if (!(other instanceof Part)) throw new Error('rasm: .on() needs another part.');
+    const o = other.bounds();
+    const me = this.bounds();
+    return this.shiftWorld(
+      (o.min[0] + o.max[0]) / 2 + dx - (me.min[0] + me.max[0]) / 2,
+      (o.min[1] + o.max[1]) / 2 + dy - (me.min[1] + me.max[1]) / 2,
+      o.max[2] - me.min[2],
+    );
+  }
+
+  /** Move the rest position by a world-space vector (converted into the parent's space). */
+  shiftWorld(wx, wy, wz) {
+    const parent = this.node.parent;
+    const a = new Vector3(0, 0, 0), b = new Vector3(wx, wy, wz);
+    if (parent) {
+      parent.updateWorldMatrix(true, false);
+      const inv = new Matrix4().copy(parent.matrixWorld).invert();
+      a.applyMatrix4(inv); b.applyMatrix4(inv);
+    }
+    this.pos = [this.pos[0] + b.x - a.x, this.pos[1] + b.y - a.y, this.pos[2] + b.z - a.z];
+    return this.sync();
+  }
+
+  // ------------------------------------------------------------ build-time: identity and look
+
+  /** A unique name. Named parts are passed to `update` as `f.parts.<name>` and appear in the verify report. */
+  name(id) {
+    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/i.test(id)) throw new Error(`rasm: a part name must be letters, digits or dashes, got "${id}".`);
+    if (this.fig.named.has(id) && this.fig.named.get(id) !== this) throw new Error(`rasm: two parts are both named "${id}". Names must be unique.`);
+    if (this.id) this.fig.named.delete(this.id);
+    this.id = id; this.fig.named.set(id, this);
+    return this;
+  }
+
+  /**
+   * Make this the hero: it takes the accent look and answers hover and click. Parts sharing a hero id act as one.
+   * @param {string} [id] defaults to the part's name
+   */
+  hero(id) {
+    const hid = id || this.id;
+    if (!hid) throw new Error('rasm: hero() needs an id, or name the part first.');
+    this.heroId = hid; this.accented = true;
+    if (!this.fig.heroes.has(hid)) this.fig.heroes.set(hid, []);
+    if (!this.fig.heroes.get(hid).includes(this)) this.fig.heroes.get(hid).push(this);
+    return this;
+  }
+
+  /** Give the part the accent look without making it interactive (a cursor block, a status light). */
+  accent(on = true) { this.accented = on; return this; }
+
+  /**
+   * What the faces are painted with: 'auto' (the style decides), 'plate', 'none' (see-through, hides nothing),
+   * 'ink' (solid dark), 'accent', or a '#rrggbb' colour.
+   */
+  fillWith(mode) { this.fillMode = mode; if (mode === 'none') this.occlude = false; return this; }
+  /** Lines only: no faces, so the part hides nothing behind it. */
+  ghost() { this.fillMode = 'none'; this.occlude = false; return this; }
+  /** Force every line of the part to one tone: contour, crease, detail, guide, accent or ink. */
+  tone(name) {
+    if (!TONES.includes(name)) throw new Error(`rasm: there is no tone "${name}". Tones: ${TONES.join(', ')}.`);
+    this.toneForce = name; return this;
+  }
+  /** Dashed lines: dash and gap lengths in CSS px. dash(0) makes them solid again. */
+  dash(d = 6, gap = d * 0.8) { this.dashes = d > 0 ? [d, gap] : null; return this; }
+  /** Line width multiplier for this part. */
+  weight(s) { this.widthScale = s; return this; }
+  /** Wall pattern for styles that print one (bits): false to switch it off, or { band: [z0, z1], cell, density, type }. */
+  pattern(opt) { this.patternOpt = opt; return this; }
+  /** How this part enters: { type, delay, dur, from: [x, y, z], dist }. type 'none' shows it from the first frame. */
+  intro(opt) { this.introOpt = { ...(this.introOpt || {}), ...(typeof opt === 'string' ? { type: opt } : opt) }; return this; }
+  /** Hide in the rest pose (show it later with alpha() in update). */
+  hide(h = true) { this.hidden = h; return this; }
+  /** Lines fade out with distance from the part's origin (used by floor grids). */
+  fade(radius) { this.fadeRadius = radius; return this; }
+
+  // ------------------------------------------------------------ tree
+
+  add(...kids) {
+    for (const k of kids.flat()) {
+      if (!(k instanceof Part)) throw new Error('rasm: add() takes parts.');
+      if (k.parent) { k.parent.children.splice(k.parent.children.indexOf(k), 1); k.node.removeFromParent(); }
+      k.parent = this; this.children.push(k); this.body.add(k.node);
+    }
+    return this;
+  }
+
+  /** A copy with the same shape and look (not the children), free to place elsewhere. */
+  clone() {
+    const p = new Part(this.fig, null);
+    p.kind = this.kind; p.crease = this.crease; p.decal = this.decal;
+    if (this.fill) {
+      const mat = fillMaterial(this.fig.fillUniforms);
+      mat.polygonOffsetFactor = this.fill.material.polygonOffsetFactor; mat.polygonOffsetUnits = this.fill.material.polygonOffsetUnits;
+      p.fill = new Mesh(this.fill.geometry, mat); p.fill.userData.part = p; p.body.add(p.fill);
+    }
+    if (this.lines) {
+      p.lines = lineMesh(new Float32Array(0), this.fig.lineUniforms);
+      p.lines.geometry.dispose(); p.lines.geometry = this.lines.geometry;
+      p.lines.userData.segments = this.lines.userData.segments;
+      p.lines.layers.set(LAYER.line);
+      p.echo = new Mesh(p.lines.geometry, p.lines.material.clone());
+      for (const key of Object.keys(this.fig.lineUniforms)) p.echo.material.uniforms[key] = this.fig.lineUniforms[key];
+      p.echo.material.uniforms.uPass = { value: 1 };
+      p.echo.frustumCulled = false; p.echo.layers.set(LAYER.line); p.echo.visible = false;
+      p.body.add(p.lines, p.echo);
+    }
+    p.localPoints = this.localPoints; p.stats = { ...this.stats }; p.zRange = this.zRange; p.rimStart = this.rimStart;
+    p.pos = [...this.pos]; p.rotation = [...this.rotation]; p.scl = [...this.scl]; p.piv = [...this.piv];
+    p.fillMode = this.fillMode; p.toneForce = this.toneForce; p.dashes = this.dashes; p.widthScale = this.widthScale;
+    p.patternOpt = this.patternOpt; p.occlude = this.occlude; p.accented = this.accented; p.fadeRadius = this.fadeRadius;
+    return p.sync();
+  }
+
+  // ------------------------------------------------------------ frame-time (use inside update)
+
+  resetFrame() { this._d = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, alpha: 1, draw: 1, fill: 1 }; }
+  /** Move by (dx, dy, dz) for this frame. */
+  offset(dx = 0, dy = 0, dz = 0) { this._d.x += dx; this._d.y += dy; this._d.z += dz; return this; }
+  /** Rotate by degrees for this frame, around the pivot. */
+  turn(rx = 0, ry = 0, rz = 0) { this._d.rx += rx; this._d.ry += ry; this._d.rz += rz; return this; }
+  /** Scale for this frame, around the pivot. */
+  grow(sx = 1, sy = sx, sz = sx) { this._d.sx *= sx; this._d.sy *= sy; this._d.sz *= sz; return this; }
+  /** Opacity 0..1 for this frame (0 removes the part, so it hides nothing). */
+  alpha(a) { this._d.alpha *= a; return this; }
+  /** Draw-on progress 0..1 for this frame: strokes draw along their length, solids wipe across. */
+  draw(p) { this._d.draw *= p; return this; }
+
+  // ------------------------------------------------------------ internals
+
+  sync() {
+    this.node.position.set(this.pos[0] + this._d.x, this.pos[1] + this._d.y, this.pos[2] + this._d.z);
+    this.turnNode.position.set(this.piv[0], this.piv[1], this.piv[2]);
+    this.turnNode.rotation.set(MathUtils.degToRad(this.rotation[0] + this._d.rx), MathUtils.degToRad(this.rotation[1] + this._d.ry), MathUtils.degToRad(this.rotation[2] + this._d.rz));
+    this.turnNode.scale.set(this.scl[0] * this._d.sx, this.scl[1] * this._d.sy, this.scl[2] * this._d.sz);
+    this.body.position.set(-this.piv[0], -this.piv[1], -this.piv[2]);
+    return this;
+  }
+
+  /** World-space bounding box of this part and its children at the current pose. */
+  bounds() {
+    this.fig.root.node.updateWorldMatrix(true, true);
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    this.eachPoint((x, y, z) => {
+      if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
+      if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
+      if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
+    });
+    if (min[0] === Infinity) return { min: [...this.pos], max: [...this.pos], empty: true };
+    return { min, max };
+  }
+
+  /** Call fn(x, y, z) with every vertex of this part and its children, in world space. */
+  eachPoint(fn, { skipGuides = false } = {}) {
+    if (skipGuides && this.isGuide) return;
+    if (this.localPoints) {
+      const m = this.body.matrixWorld;
+      const P = this.localPoints;
+      for (let i = 0; i < P.length; i += 3) { v3.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(m); fn(v3.x, v3.y, v3.z); }
+    }
+    for (const c of this.children) c.eachPoint(fn, { skipGuides });
+  }
+
+  get top() { return this.bounds().max[2]; }
+  get center() { const b = this.bounds(); return [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2]; }
+  get size() { const b = this.bounds(); return [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]; }
+}
+
+function concat(chunks) {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const out = new Float32Array(total);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+
+function num(v, what) {
+  if (!Number.isFinite(v)) throw new Error(`rasm: ${what} must be a finite number, got ${v}.`);
+  return v;
+}
+
+export { PATTERN_ID };
+
+/**
+ * The object passed to `build(k)`.
+ */
+export function createKit(fig) {
+  const solid = (geo, opts) => new Part(fig, geo, opts);
+  const axisMap = (geo, axis) => {
+    if (!axis || axis === 'z') return geo;
+    // 'y': the shape is a front view (shape x = world x, shape y = world z). The extrusion's top faces the front (-y).
+    // 'x': the shape is a right-side view (shape x = world y, shape y = world z). The extrusion's top faces right (+x).
+    // Both are pure rotations, so faces keep pointing outward.
+    if (axis === 'y') return S3.mapGeo(geo, (x, y, z) => [x, -z, y]);
+    if (axis === 'x') return S3.mapGeo(geo, (x, y, z) => [z, x, y]);
+    throw new Error(`rasm: axis must be 'x', 'y' or 'z', got "${axis}".`);
+  };
+
+  const k = {
+    // ---- 2D shapes
+    rect: S2.rect, rrect: S2.rrect, circle: S2.circle, ellipse: S2.ellipse, ngon: S2.ngon, star: S2.star, pill: S2.pill,
+    ring: S2.ring, sector: S2.sector, gear: S2.gear, poly: S2.poly, path: S2.path,
+    shape: (outer, holes) => new S2.Shape2(outer, holes),
+
+    // ---- solids (stand on z = 0, centred in x and y)
+    /**
+     * Extrude a shape. opts: { round, roundBottom, taper, rim, axis }.
+     * axis 'z' (default) extrudes up from the ground. axis 'y' reads the shape as a front view and gives it depth;
+     * axis 'x' reads it as a right-side view and gives it width. For 'x' and 'y' the part's origin is the shape's
+     * origin at mid-depth, `round` rounds the edge that faces the viewer (front or right), and `.sit()` grounds it.
+     */
+    prism(shape, height, opts = {}) {
+      let geo = S3.extrude(shape, height, opts);
+      if (opts.axis === 'y' || opts.axis === 'x') {
+        geo = S3.mapGeo(geo, (x, y, z) => [x, y, z - height / 2]);
+        geo = axisMap(geo, opts.axis);
+      }
+      return solid(geo, opts);
+    },
+    /** Box w (x) by d (y) by h (z). opts: { r: corner radius in plan, round: top edge fillet, roundBottom }. */
+    box(w, d, h, opts = {}) { return solid(S3.extrude(opts.r ? S2.rrect(w, d, opts.r) : S2.rect(w, d), h, opts), opts); },
+    cylinder(r, h, opts = {}) { return solid(S3.extrude(S2.circle(r, opts.seg ?? 48), h, opts), opts); },
+    cone(r, h, opts = {}) { return solid(S3.cone(r, h, opts), opts); },
+    pyramid(sides, r, h, opts = {}) { return solid(S3.cone(r, h, { ...opts, sides }), opts); },
+    sphere(r, opts = {}) { return solid(S3.sphere(r, opts.seg ?? 48), opts); },
+    dome(r, opts = {}) { return solid(S3.dome(r, opts.seg ?? 48), opts); },
+    capsule(r, h, opts = {}) { return solid(S3.capsule(r, h, opts.seg ?? 40), opts); },
+    torus(R, r, opts = {}) { return solid(S3.torus(R, r, opts), opts); },
+    wedge(w, d, h, opts = {}) { return solid(S3.wedge(w, d, h), opts); },
+    /** Revolve [[radius, z], ...] around the vertical axis. opts: { seg, cap, closed }. */
+    lathe(profile, opts = {}) { return solid(S3.lathe(profile, opts), opts); },
+    /** Round tube through 3D points (absolute coordinates). opts: { seg, closed, smooth, steps }. */
+    tube(points, r, opts = {}) { return solid(S3.tube(points, r, opts), opts); },
+    /** Sweep any 2D shape along 3D points. */
+    sweep(shape, points, opts = {}) { return solid(S3.sweep(shape, points, opts), opts); },
+    /** Any triangle mesh: a THREE.BufferGeometry, or { positions, indices }. opts: { crease } in degrees. */
+    mesh(geometry, opts = {}) { return solid(S3.fromGeometry(geometry), opts); },
+    /** Several geos or parts' raw geometry fused into one part (no boolean; faces are simply combined). */
+    geo: S3,
+
+    // ---- flat things
+    /**
+     * A flat filled shape with an outline, lying in a plane: 'xy' (on the ground, facing up),
+     * 'xz' (upright, facing the front, -y) or 'yz' (upright, facing right, +x). Wins against the face it lies on.
+     */
+    face(shape, opts = {}) {
+      const geo = S3.extrude(shape, 1e-4, { rim: false });
+      const plane = opts.plane || 'xy';
+      const mapped = plane === 'xy' ? geo : S3.mapGeo(geo, plane === 'xz' ? (x, y, z) => [x, -z, y] : (x, y, z) => [z, x, y]);
+      return solid(mapped, { ...opts, decal: true });
+    },
+    /** Lines only: a polyline through 3D points. opts: { closed, tone, dash }. */
+    stroke(points, opts = {}) {
+      if (!Array.isArray(points) || points.length < 2) throw new Error('rasm: stroke() needs at least 2 points [x, y, z].');
+      return new Part(fig, { strokes: [{ points: points.map((p) => [p[0], p[1], p[2] ?? 0]), closed: !!opts.closed }] }, { ...opts, stroke: true });
+    },
+    /** Lines only: the outline of a 2D shape (and its holes) in a plane ('xy', 'xz' or 'yz'). */
+    outline(shape, opts = {}) {
+      const plane = opts.plane || 'xy';
+      const to3 = plane === 'xy' ? ([x, y]) => [x, y, 0] : plane === 'xz' ? ([x, y]) => [x, 0, y] : ([x, y]) => [0, x, y];
+      return new Part(fig, { strokes: shape.loops.map((l) => ({ points: l.map(to3), closed: true })) }, { ...opts, stroke: true });
+    },
+    /** Several strokes as one part: [{ points, closed }, ...] or [[p, p, ...], ...]. */
+    strokes(list, opts = {}) {
+      const strokes = list.map((s) => (Array.isArray(s) ? { points: s, closed: false } : s)).map((s) => ({ points: s.points.map((p) => [p[0], p[1], p[2] ?? 0]), closed: !!s.closed }));
+      return new Part(fig, { strokes }, { ...opts, stroke: true });
+    },
+
+    // ---- structure
+    group(...kids) { const g = new Part(fig, null); if (kids.length) g.add(...kids); return g; },
+    /** Call make(i, j, x, y) for an nx by ny grid spaced dx, dy and centred on the origin. Each returned part is moved to its cell. */
+    grid(nx, ny, dx, dy, make) {
+      const g = new Part(fig, null);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const x = (i - (nx - 1) / 2) * dx, y = (j - (ny - 1) / 2) * dy;
+        const p = make(i, j, x, y);
+        if (p instanceof Part) { p.move(x, y, 0); g.add(p); }
+      }
+      return g;
+    },
+    /** `count` copies of what make(i, angleDeg) returns, turned around the vertical axis. */
+    ringOf(count, make) {
+      const g = new Part(fig, null);
+      for (let i = 0; i < count; i++) { const p = make(i, (i / count) * 360); if (p instanceof Part) g.add(p); }
+      return g;
+    },
+  };
+  return k;
+}

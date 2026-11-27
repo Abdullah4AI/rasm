@@ -1,0 +1,262 @@
+// The frame pipeline. Five small passes, all in one WebGL context:
+//
+//   1. depth    occluding fills only, into a depth texture       -> what hides what
+//   2. colour   fills into a multisampled target (plate colour, tone ramps, accent)
+//   3. lines    every line mesh on top; each fragment reads pass 1 to decide visible / hidden
+//   4. glow     accent parts into a small target (still occluded), blurred
+//   5. present  scene + glow + grain (or the dot-matrix look) to the canvas
+//
+// Colours are display-referred sRGB all the way through: nothing is lit, so nothing is linearised.
+
+import {
+  WebGLRenderer, WebGLRenderTarget, DepthTexture, UnsignedIntType, NearestFilter, LinearFilter, MeshBasicMaterial,
+  DoubleSide, ShaderMaterial, Mesh, BufferGeometry, Float32BufferAttribute, Scene, OrthographicCamera, Vector2, Vector3, Vector4,
+  LinearSRGBColorSpace, NoBlending, Color,
+} from '../three.js';
+
+export const LAYER = { fill: 0, line: 1, glow: 2, soft: 3 };
+
+const FS_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+
+const BLUR_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uStep;           // texel step * sigma/2
+varying vec2 vUv;
+void main() {
+  vec4 acc = vec4(0.0);
+  float wsum = 0.0;
+  for (int i = -6; i <= 6; i++) {
+    float x = float(i) * 0.5;
+    float w = exp(-0.5 * x * x);
+    acc += texture2D(uTex, vUv + uStep * float(i)) * w;
+    wsum += w;
+  }
+  gl_FragColor = acc / wsum;
+}
+`;
+
+const PRESENT_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uScene;
+uniform sampler2D uGlow;
+uniform vec2 uRes;            // device px
+uniform float uDpr;
+uniform vec3 uGlowParams;     // strength, additive (1) or tint (0), unused
+uniform vec2 uGrain;          // amount, seed
+uniform float uVignette;
+uniform vec3 uPlate;
+uniform float uPlateAlpha;
+uniform float uMode;          // 0 normal, 1 dot matrix
+uniform vec4 uDots;           // cell css px, min radius, max radius (fraction of cell), gamma
+uniform vec3 uDotInk;
+uniform vec3 uDotAccent;
+uniform vec3 uPointer;        // x, y (device px, y up), radius css px. radius <= 0 = no pointer swell
+varying vec2 vUv;
+
+float hash21(vec2 p) { p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+
+void main() {
+  vec4 scene = texture2D(uScene, vUv);
+  vec4 glow = texture2D(uGlow, vUv);
+  vec3 col;
+  float alpha;
+  if (uMode < 0.5) {
+    col = scene.rgb;
+    alpha = scene.a;
+    float g = uGlowParams.x;
+    if (g > 0.0) {
+      // additive glow lights the dark plate only: bright pixels (the accent part itself, the lines) keep their colour
+      if (uGlowParams.y > 0.5) g *= 1.0 - smoothstep(0.16, 0.5, dot(col, vec3(0.299, 0.587, 0.114)));
+      if (uGlowParams.y > 0.5) { col += glow.rgb * g; alpha = max(alpha, min(1.0, glow.a * g)); }
+      else { float a = clamp(glow.a * g, 0.0, 1.0); col = col * (1.0 - a) + glow.rgb / max(glow.a, 1e-4) * a; alpha = max(alpha, a); }
+    }
+  } else {
+    // dot matrix: one dot per cell, sized by how far the cell is from the plate colour
+    float cell = uDots.x * uDpr;
+    vec2 px = vUv * uRes;
+    vec2 id = floor(px / cell);
+    vec2 centre = (id + 0.5) * cell;
+    vec4 s = texture2D(uScene, centre / uRes);
+    vec4 gl = texture2D(uGlow, centre / uRes);
+    float diff = clamp(length(s.rgb - uPlate) * 1.25, 0.0, 1.0) * s.a;
+    float swell = 0.0;
+    if (uPointer.z > 0.0) swell = 1.0 - smoothstep(0.0, uPointer.z * uDpr, length(centre - uPointer.xy));
+    float tone = pow(diff, uDots.w);
+    float r = mix(uDots.y, uDots.z, clamp(tone + swell * 0.35, 0.0, 1.0)) * cell;
+    float d = length(px - centre);
+    float dot_ = 1.0 - smoothstep(r - 0.6, r + 0.6, d);
+    float accent = smoothstep(0.08, 0.3, gl.a);
+    vec3 ink = mix(uDotInk, uDotAccent, accent);
+    col = mix(uPlate, ink, dot_);
+    alpha = mix(uPlateAlpha, 1.0, dot_);
+    col *= alpha;
+  }
+  if (uGrain.x > 0.0) {
+    float n = hash21(floor(gl_FragCoord.xy / max(uDpr, 1.0)) + uGrain.y) - 0.5;
+    col += n * uGrain.x * alpha;
+  }
+  if (uVignette > 0.0) {
+    vec2 q = vUv - 0.5;
+    col *= 1.0 - uVignette * smoothstep(0.25, 0.85, length(q) * 1.25);
+  }
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+function fullscreen(fragmentShader, uniforms) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  const m = new ShaderMaterial({ vertexShader: FS_VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: NoBlending });
+  const mesh = new Mesh(g, m);
+  mesh.frustumCulled = false;
+  const scene = new Scene();
+  scene.add(mesh);
+  return { scene, material: m };
+}
+
+export class Pipeline {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ samples?: number }} opts
+   */
+  constructor(canvas, opts = {}) {
+    this.canvas = canvas;
+    this.gl = new WebGLRenderer({
+      canvas, antialias: false, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance',
+    });
+    this.gl.autoClear = false;
+    this.gl.outputColorSpace = LinearSRGBColorSpace;
+    this.gl.setClearColor(new Color(0, 0, 0), 0);
+    this.samples = Math.min(opts.samples ?? 4, this.gl.capabilities.maxSamples || 0);
+
+    const depthTexture = new DepthTexture(1, 1, UnsignedIntType);
+    depthTexture.minFilter = depthTexture.magFilter = NearestFilter;
+    this.depthRT = new WebGLRenderTarget(1, 1, { depthTexture, depthBuffer: true, minFilter: NearestFilter, magFilter: NearestFilter });
+    this.sceneRT = new WebGLRenderTarget(1, 1, { samples: this.samples, depthBuffer: true, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.glowMask = new WebGLRenderTarget(1, 1, { depthBuffer: true, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.glowA = new WebGLRenderTarget(1, 1, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.glowB = new WebGLRenderTarget(1, 1, { depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
+
+    this.depthMaterial = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
+    this.fsCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.blur = fullscreen(BLUR_FRAG, { uTex: { value: null }, uStep: { value: new Vector2() } });
+    this.present = fullscreen(PRESENT_FRAG, {
+      uScene: { value: null }, uGlow: { value: null }, uRes: { value: new Vector2(1, 1) }, uDpr: { value: 1 },
+      uGlowParams: { value: new Vector3(0, 1, 0) }, uGrain: { value: new Vector2(0, 0) }, uVignette: { value: 0 },
+      uPlate: { value: new Vector3(1, 1, 1) }, uPlateAlpha: { value: 1 }, uMode: { value: 0 },
+      uDots: { value: new Vector4(7, 0.06, 0.46, 0.8) }, uDotInk: { value: new Vector3(0, 0, 0) }, uDotAccent: { value: new Vector3(1, 0.5, 0) },
+      uPointer: { value: new Vector3(0, 0, 0) },
+    });
+    this.width = 1; this.height = 1; this.dpr = 1;
+    this.info = { calls: 0, triangles: 0, ms: 0 };
+  }
+
+  /** CSS size and device pixel ratio. Returns true when anything changed. */
+  setSize(cssW, cssH, dpr) {
+    const w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
+    if (w === this.width && h === this.height && dpr === this.dpr) return false;
+    this.width = w; this.height = h; this.dpr = dpr; this.cssW = cssW; this.cssH = cssH;
+    this.gl.setPixelRatio(1);
+    this.gl.setSize(w, h, false);
+    this.depthRT.setSize(w, h);
+    this.sceneRT.setSize(w, h);
+    const gw = Math.max(1, Math.round(w / 4)), gh = Math.max(1, Math.round(h / 4));
+    this.glowMask.setSize(gw, gh); this.glowA.setSize(gw, gh); this.glowB.setSize(gw, gh);
+    return true;
+  }
+
+  /**
+   * @param {Scene} scene
+   * @param {Camera} camera
+   * @param {object} look  resolved style numbers: { plate:[r,g,b], plateAlpha, glow:{strength,radius,add}, grain, grainSeed,
+   *                        vignette, dots:null|{cell,min,max,gamma,ink,accent}, pointer:[x,y,r]|null, hasGlow }
+   */
+  render(scene, camera, look) {
+    const gl = this.gl;
+    const t0 = performance.now();
+    gl.info.reset?.();
+    gl.info.autoReset = false;
+
+    // 1. depth
+    camera.layers.set(LAYER.fill);
+    scene.overrideMaterial = this.depthMaterial;
+    gl.setRenderTarget(this.depthRT);
+    gl.setClearColor(0x000000, 0);
+    gl.clear(true, true, false);
+    gl.render(scene, camera);
+    scene.overrideMaterial = null;
+
+    // 2. colour
+    gl.setRenderTarget(this.sceneRT);
+    const dots = !!look.dots;
+    const bgA = dots ? 1 : look.plateAlpha;
+    gl.setClearColor(new Color(look.plate[0] * bgA, look.plate[1] * bgA, look.plate[2] * bgA), bgA);
+    gl.clear(true, true, false);
+    camera.layers.set(LAYER.fill);
+    camera.layers.enable(LAYER.soft);
+    gl.render(scene, camera);
+
+    // 3. lines
+    camera.layers.set(LAYER.line);
+    gl.render(scene, camera);
+
+    // 4. glow
+    const glowOn = look.hasGlow && (look.glow.strength > 0 || dots);
+    if (glowOn) {
+      gl.setRenderTarget(this.glowMask);
+      gl.setClearColor(0x000000, 0);
+      gl.clear(true, true, false);
+      camera.layers.set(LAYER.fill);
+      scene.overrideMaterial = this.depthMaterial;
+      gl.render(scene, camera);
+      scene.overrideMaterial = null;
+      camera.layers.set(LAYER.glow);
+      gl.render(scene, camera);
+      const sigma = Math.max(0.5, (look.glow.radius * this.dpr) / 4 / 2);
+      const u = this.blur.material.uniforms;
+      u.uTex.value = this.glowMask.texture; u.uStep.value.set((sigma * 0.5) / this.glowMask.width, 0);
+      gl.setRenderTarget(this.glowA); gl.clear(true, false, false); gl.render(this.blur.scene, this.fsCamera);
+      u.uTex.value = this.glowA.texture; u.uStep.value.set(0, (sigma * 0.5) / this.glowMask.height);
+      gl.setRenderTarget(this.glowB); gl.clear(true, false, false); gl.render(this.blur.scene, this.fsCamera);
+    } else {
+      gl.setClearColor(0x000000, 0);
+      gl.setRenderTarget(this.glowB); gl.clear(true, false, false);
+      gl.setRenderTarget(this.glowMask); gl.clear(true, true, false);
+    }
+
+    // 5. present
+    const p = this.present.material.uniforms;
+    p.uScene.value = this.sceneRT.texture;
+    p.uGlow.value = this.glowB.texture;
+    p.uRes.value.set(this.width, this.height);
+    p.uDpr.value = this.dpr;
+    p.uGlowParams.value.set(glowOn ? look.glow.strength : 0, look.glow.add ? 1 : 0, 0);
+    p.uGrain.value.set(look.grain || 0, look.grainSeed || 0);
+    p.uVignette.value = look.vignette || 0;
+    p.uPlate.value.set(look.plate[0], look.plate[1], look.plate[2]);
+    p.uPlateAlpha.value = look.plateAlpha;
+    p.uMode.value = dots ? 1 : 0;
+    if (dots) {
+      p.uDots.value.set(look.dots.cell, look.dots.min, look.dots.max, look.dots.gamma);
+      p.uDotInk.value.set(...look.dots.ink); p.uDotAccent.value.set(...look.dots.accent);
+    }
+    if (look.pointer) p.uPointer.value.set(look.pointer[0], look.pointer[1], look.pointer[2]); else p.uPointer.value.set(0, 0, 0);
+    gl.setRenderTarget(null);
+    gl.setClearColor(0x000000, 0);
+    gl.clear(true, true, false);
+    gl.render(this.present.scene, this.fsCamera);
+
+    camera.layers.set(LAYER.fill);
+    this.info = { calls: gl.info.render.calls, triangles: gl.info.render.triangles, ms: performance.now() - t0 };
+  }
+
+  dispose() {
+    for (const rt of [this.depthRT, this.sceneRT, this.glowMask, this.glowA, this.glowB]) rt.dispose();
+    this.depthMaterial.dispose(); this.blur.material.dispose(); this.present.material.dispose();
+    this.gl.dispose();
+  }
+}

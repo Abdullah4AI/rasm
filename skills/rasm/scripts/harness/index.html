@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rasm harness</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #figure { width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<div id="figure"></div>
+<script type="module">
+  // The verifier's page: it always loads the skill's own engine (served at /__rasm/), never the figure's copy,
+  // so a figure cannot pass by shipping a changed engine.
+  window.__harness = { state: 'loading', error: null };
+  try {
+    const q = new URLSearchParams(location.search);
+    const { mount } = await import('/__rasm/rasm.js');
+    const mod = await import(q.get('figure') || '/figure.js');
+    if (!mod.default) throw new Error('The figure module has no default export. End it with: export default { id, build(k) { ... } }');
+    window.__figure = mount(document.getElementById('figure'), mod.default);
+    window.__harness.state = 'ready';
+  } catch (e) {
+    window.__harness.state = 'error';
+    window.__harness.error = String(e && e.message ? e.message : e);
+    console.error(e);
+  }
+</script>
+</body>
+</html>
