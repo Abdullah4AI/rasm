@@ -2,6 +2,7 @@
 //
 //   1. depth    occluding fills only, into a depth texture       -> what hides what
 //   2. colour   fills into a multisampled target (plate colour, tone ramps, accent)
+//      seams    lines where two parts meet or pass through each other, found on screen (seams.js)
 //   3. lines    every line mesh on top; each fragment reads pass 1 to decide visible / hidden
 //   4. glow     accent parts into a small target (still occluded), blurred
 //   5. present  scene + glow + grain (or the dot-matrix look) to the canvas
@@ -13,6 +14,8 @@ import {
   DoubleSide, ShaderMaterial, Mesh, BufferGeometry, Float32BufferAttribute, Scene, OrthographicCamera, Vector2, Vector3, Vector4,
   LinearSRGBColorSpace, NoBlending, Color,
 } from '../three.js';
+
+import { SeamPass } from './seams.js';
 
 export const LAYER = { fill: 0, line: 1, glow: 2, soft: 3 };
 
@@ -151,6 +154,8 @@ export class Pipeline {
       uDots: { value: new Vector4(7, 0.06, 0.46, 0.8) }, uDotInk: { value: new Vector3(0, 0, 0) }, uDotAccent: { value: new Vector3(1, 0.5, 0) },
       uPointer: { value: new Vector3(0, 0, 0) },
     });
+    this.seams = new SeamPass();
+    this.seamLook = null;       // set by the figure: { color, alpha, width, viewH }; null switches seam lines off
     this.width = 1; this.height = 1; this.dpr = 1;
     this.info = { calls: 0, triangles: 0, ms: 0 };
   }
@@ -164,6 +169,7 @@ export class Pipeline {
     this.gl.setSize(w, h, false);
     this.depthRT.setSize(w, h);
     this.sceneRT.setSize(w, h);
+    this.seams.setSize(w, h);
     const gw = Math.max(1, Math.round(w / 4)), gh = Math.max(1, Math.round(h / 4));
     this.glowMask.setSize(gw, gh); this.glowA.setSize(gw, gh); this.glowB.setSize(gw, gh);
     return true;
@@ -199,6 +205,11 @@ export class Pipeline {
     camera.layers.set(LAYER.fill);
     camera.layers.enable(LAYER.soft);
     gl.render(scene, camera);
+
+    // 2b. seam lines where parts meet or pass through each other (under the real lines, so those win)
+    if (this.seamLook && this.seamLook.alpha > 0) {
+      this.seams.render(gl, scene, camera, LAYER.fill, this.sceneRT, { ...this.seamLook, dpr: this.dpr, cssH: this.cssH });
+    }
 
     // 3. lines
     camera.layers.set(LAYER.line);
@@ -256,6 +267,7 @@ export class Pipeline {
 
   dispose() {
     for (const rt of [this.depthRT, this.sceneRT, this.glowMask, this.glowA, this.glowB]) rt.dispose();
+    this.seams.dispose();
     this.depthMaterial.dispose(); this.blur.material.dispose(); this.present.material.dispose();
     this.gl.dispose();
   }

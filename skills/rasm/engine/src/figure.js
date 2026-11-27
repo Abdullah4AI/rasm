@@ -292,6 +292,9 @@ export class Figure {
     cam.updateMatrixWorld(true);
     this.viewH = h;
     this.lineUniforms.uPxPerUnit.value = this.pipe.cssH / h;
+    // seam lines take the crease tone of the current look
+    const L = this.lineUniforms, c = L.uColors.value[1];
+    this.pipe.seamLook = this.def.stage?.seams === false ? null : { color: [c.x, c.y, c.z], alpha: L.uAlphas.value[1], width: L.uWidths.value[1], viewH: h };
   }
 
   // ------------------------------------------------------------------ look

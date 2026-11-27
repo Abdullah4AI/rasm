@@ -11,6 +11,7 @@ import { analyze, segmentsOf, strokeSegments, SEG_STRIDE } from './edges.js';
 import { lineMesh, TONE } from './lines.js';
 import { fillMaterial } from './fills.js';
 import { LAYER } from './render.js';
+import { SeamPass } from './seams.js';
 import * as S2 from './shapes.js';
 import * as S3 from './solids.js';
 
@@ -81,6 +82,7 @@ export class Part {
       if (this.decal) { mat.polygonOffsetFactor = 0.4; mat.polygonOffsetUnits = 0; }
       this.fill = new Mesh(g, mat);
       this.fill.userData.part = this;
+      SeamPass.tag(this.fill, (fig.seamIds = (fig.seamIds || 0) + 1), () => this.effAlpha ?? 1);
       this.body.add(this.fill);
       const rim = (geo.rims || []).map((loop, i) => strokeSegments(loop, { closed: true, chainId: 1e4 + i }));
       // rim strokes behave like creases: give them kind HARD-like tone by tagging them as marks in the crease tone
@@ -216,6 +218,7 @@ export class Part {
       const mat = fillMaterial(this.fig.fillUniforms);
       mat.polygonOffsetFactor = this.fill.material.polygonOffsetFactor; mat.polygonOffsetUnits = this.fill.material.polygonOffsetUnits;
       p.fill = new Mesh(this.fill.geometry, mat); p.fill.userData.part = p; p.body.add(p.fill);
+      SeamPass.tag(p.fill, (this.fig.seamIds = (this.fig.seamIds || 0) + 1), () => p.effAlpha ?? 1);
     }
     if (this.lines) {
       p.lines = lineMesh(new Float32Array(0), this.fig.lineUniforms);
