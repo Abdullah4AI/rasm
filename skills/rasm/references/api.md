@@ -46,7 +46,7 @@ Unknown fields are rejected, so a typo cannot hide.
 - **solid**: faces and lines. Faces are painted (by default with the background colour) so near parts hide far ones.
   Solids may touch and overlap freely: the engine draws a seam line where two parts meet or pass through each other.
 - **stroke**: lines only (`k.stroke`, `k.outline`, `k.strokes`). Hides nothing.
-- **group**: no geometry (`k.group`, `k.grid`, `k.ringOf`). Moves its children together.
+- **group**: no geometry (`k.group`, `k.grid`, `k.ringOf`). Its children move, turn, fade and draw with it.
 
 Solids stand on their own origin: a `k.box(2, 1, 3)` spans z 0..3 and is centred in x and y, so `.at(x, y, z)`
 places the centre of its base. Makers that read a shape as a front or side view (`k.prism(shape, depth, { axis:
@@ -135,6 +135,10 @@ which is how figures end up invisible on a dark page.
 | `.grow(s)` or `.grow(sx, sy, sz)` | scale about the pivot |
 | `.alpha(a)` | 0..1 opacity; at 0 the part is gone and hides nothing. It is also what shows a part hidden with `.hide()` |
 | `.draw(p)` | 0..1 draw-on: strokes draw along their length, solids wipe across |
+
+`alpha()` and `draw()` on a group, or on a part that has children, reach everything in it: each child is drawn to
+the same `p` (a stroke along its own length, a solid across its own width) and takes the parent's opacity times
+its own.
 
 Every frame starts again from the rest pose, so `update` must be a pure function of `f`: no counters, no variables
 that remember the last frame. That is what makes a frame reproducible for capture and verification.

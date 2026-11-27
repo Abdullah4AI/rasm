@@ -663,10 +663,14 @@ export class Figure {
     };
     const apply = (p, up) => {
       const d = p._d;
-      // base: opacity without the intro. alpha: opacity of the lines as drawn. solid: do the faces hide what is behind?
-      let base = d.alpha * up.base, alpha = d.alpha * up.alpha, draw = d.draw, solid = up.solid;
+      // base: opacity without the intro. alpha: opacity of the lines as drawn. draw: how much of the lines is drawn.
+      // solid: do the faces hide what is behind? All of them are handed down the tree, so alpha() and draw() on a
+      // group (or on a part that has children) reach every part in it.
+      let base = d.alpha * up.base, alpha = d.alpha * up.alpha, draw = d.draw * up.draw, solid = up.solid;
       // faces cannot be see-through (they are what hides lines), so a faded part's faces go towards the plate colour
-      let fill = d.fill * up.fill * d.alpha * (d.draw < 0.9999 && p.kind === 'solid' ? ramp(d.draw, 0.5, 1, 'linear') : 1);
+      let fill = d.fill * up.fill * d.alpha;
+      // ... and the faces of a solid that is being drawn take their colour over the second half of the drawing
+      const wiped = draw < 0.9999 && p.kind === 'solid' ? ramp(draw, 0.5, 1, 'linear') : 1;
       let mode = draw < 0.9999 ? (p.kind === 'stroke' ? 1 : 2) : 0, shared = null;
       const rec = p.introRec;
       if (rec && rec.type !== 'none') {
@@ -709,7 +713,7 @@ export class Figure {
         p.echo.visible = alpha > 0.002 && !!p.echo.userData.on;
       }
       if (p.fill) {
-        const colour = clamp(fill);
+        const colour = clamp(fill * wiped);
         p.fill.material.uniforms.uMix.value = colour;
         // see-through until the intro says the faces have arrived
         if (p.fillMode !== 'none') p.fill.visible = alpha <= 0.002 ? ghost : !!solid;
@@ -717,10 +721,10 @@ export class Figure {
         if (p.glowLook !== this.look) { p.glowLook = this.look; p.glows = p.fill.layers.isEnabled(LAYER.glow); }
         if (p.glows) { if (colour > 0.004) p.fill.layers.enable(LAYER.glow); else p.fill.layers.disable(LAYER.glow); }
       }
-      const down = p === this.root ? { base: 1, alpha: 1, fill: 1, solid: 1 } : { base, alpha, fill, solid };
+      const down = p === this.root ? { base: 1, alpha: 1, draw: 1, fill: 1, solid: 1 } : { base, alpha, draw, fill, solid };
       for (const c of p.children) apply(c, down);
     };
-    apply(this.root, { base: 1, alpha: 1, fill: 1, solid: 1 });
+    apply(this.root, { base: 1, alpha: 1, draw: 1, fill: 1, solid: 1 });
     this.root.node.updateWorldMatrix(true, true);
     this.updatePatterns(t);
     this.updateFades();
