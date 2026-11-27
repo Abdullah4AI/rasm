@@ -31,6 +31,10 @@ test('hero() on a group makes every part in it the hero, whichever comes first: 
 
   k.group().name('other').add(panel);
   assert.deepEqual(state(panel), [null, false], 'a part that leaves the hero group gives the look back');
+  const lamp = k.box(0.2, 0.2, 0.2).accent();
+  drawer.add(lamp);
+  k.group().add(lamp);
+  assert.deepEqual(state(lamp), [null, true], '... but keeps an accent it was given with .accent()');
 });
 
 test('a hero needs faces: a stroke or a ghost is refused, with the way out', () => {

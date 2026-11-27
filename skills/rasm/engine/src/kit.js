@@ -52,6 +52,7 @@ export class Part {
     this.heroId = null; this.accented = false;
     this.heroOwn = false;          // hero() was called on this very part (it is in fig.heroes)
     this.heroCarried = false;      // the hero id and the accent come from a hero group this part is in
+    this.accentOwn = undefined;    // what .accent() said, if it was called: it outlives joining and leaving a hero group
     this.fillMode = opts.stroke ? 'none' : 'auto';
     this.toneForce = opts.tone === undefined || opts.tone === null ? null : toneName(opts.tone, 'the tone option');
     this.dashes = dashes(opts.dash, undefined, 'the dash option');
@@ -245,12 +246,12 @@ export class Part {
     if (this.heroOwn) return;                        // a hero of its own, with everything in it, stays what it is
     if (!id && !this.heroCarried) return;
     this.heroId = id; this.heroCarried = !!id;
-    if (!this.accentOff) this.accented = !!id;
+    this.accented = this.accentOwn ?? !!id;
     for (const c of this.children) c.carryHero(id);
   }
 
   /** Give the part the accent look without making it interactive (a cursor block, a status light). */
-  accent(on = true) { this.made('accent'); this.accented = !!on; this.accentOff = !on; return this; }
+  accent(on = true) { this.made('accent'); this.accentOwn = !!on; this.accented = !!on; return this; }
 
   /**
    * What the faces are painted with: 'auto' (the style decides), 'plate', 'none' (see-through, hides nothing),
@@ -426,7 +427,7 @@ export class Part {
     p.localPoints = this.localPoints; p.stats = { ...this.stats }; p.zRange = this.zRange; p.rimStart = this.rimStart;
     p.pos = [...this.pos]; p.rotation = [...this.rotation]; p.scl = [...this.scl]; p.piv = [...this.piv]; p.stood = this.stood;
     p.fillMode = this.fillMode; p.toneForce = this.toneForce; p.dashes = this.dashes; p.widthScale = this.widthScale;
-    p.patternOpt = this.patternOpt; p.occlude = this.occlude; p.accented = this.accented; p.accentOff = this.accentOff; p.fadeRadius = this.fadeRadius;
+    p.patternOpt = this.patternOpt; p.occlude = this.occlude; p.accented = this.accented; p.accentOwn = this.accentOwn; p.fadeRadius = this.fadeRadius;
     p.introOpt = this.introOpt ? { ...this.introOpt } : null; p.hidden = this.hidden;
     // the copy of a hero joins its family (a copy that sits in the same hero group already carries the id)
     if (this.heroId && !p.heroCarried && p.fill && p.fillMode !== 'none') p.hero(this.heroId);

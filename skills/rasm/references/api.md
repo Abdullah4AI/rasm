@@ -154,8 +154,9 @@ const keys = k.grid(3, 4, 0.66, 0.56, () => k.box(0.5, 0.4, 0.14));       // 3 b
 keys.on(base);                                                            // a group stands on things like a part
 ```
 
-The function is handed the angle in degrees as its second argument, for reference. Both `grid` and `ringOf` throw
-when the function forgets to return its part.
+The function given to `ringOf` is also handed the angle of its part, in degrees, as second argument, for
+reference. Both `grid` and `ringOf` throw when the function forgets to return its part.
+
 `part.clone()` copies shape and look (not children) so repeats share geometry. The copy starts where the original
 is, in the same parent; move it from there. A copy of a hero is a hero with the same id, so the copies act as one.
 
