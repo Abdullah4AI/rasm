@@ -746,7 +746,7 @@ export function loopPath(shape, o) {
 
 // ---------------------------------------------------------------- sweeps
 
-const SWEEP_OPTIONS = ['closed', 'smooth', 'steps', 'scale', 'twist', 'cap', 'up'];
+const SWEEP_OPTIONS = ['closed', 'smooth', 'steps', 'scale', 'twist', 'cap', 'up', 'seg'];   // seg: steps of a round cap
 
 /** Turn `scale` or `twist` (a number, a [start, end] pair or a function of 0..1) into a function of 0..1. */
 function along(value, fallback, what) {
@@ -818,6 +818,25 @@ export function sweep(shape, points, o) {
       }));
     }
   }
+  // cap: 'round' ends the sweep in a half dome: rings past each end, shrinking as a quarter circle
+  if (o.cap !== undefined && o.cap !== true && o.cap !== false && o.cap !== 'round' && o.cap !== 'flat') throw new Error(`rasm: sweep cap must be true (flat), false (open) or 'round', got ${show(o.cap)}.`);
+  const roundEnds = o.cap === 'round';
+  let lead = 0, core = path.length;
+  const mul = [];
+  if (roundEnds) {
+    if (closed) throw new Error("rasm: cap: 'round' is for the two ends of a path, and a closed path has none. Leave cap out.");
+    if (loops.length > 1) throw new Error("rasm: cap: 'round' needs a section without holes (a hollow pipe cannot end in a dome). Use cap: true or false.");
+    const reach = (t) => { const v = scaleAt(t), sc = Array.isArray(v) ? v : [v, v]; return Math.max(...loops[0].map(([x, y]) => Math.hypot(x * sc[0], y * sc[1]))); };
+    const r0 = reach(0), r1 = reach(1);
+    const q = Math.max(3, Math.round((o.seg ?? 16) / 4));
+    const d0 = norm(sub(path[0], path[1])), d1 = norm(sub(path[path.length - 1], path[path.length - 2]));
+    const before = [], after = [];
+    for (let k = q; k >= 1; k--) { const a = (k / q) * (Math.PI / 2); before.push([path[0][0] + d0[0] * r0 * Math.sin(a), path[0][1] + d0[1] * r0 * Math.sin(a), path[0][2] + d0[2] * r0 * Math.sin(a)]); mul.push(Math.cos(a)); }
+    for (let i = 0; i < core; i++) mul.push(1);
+    for (let k = 1; k <= q; k++) { const a = (k / q) * (Math.PI / 2), e = path[path.length - 1]; after.push([e[0] + d1[0] * r1 * Math.sin(a), e[1] + d1[1] * r1 * Math.sin(a), e[2] + d1[2] * r1 * Math.sin(a)]); mul.push(Math.cos(a)); }
+    lead = q;
+    path = [...before, ...path, ...after];
+  }
   const m = path.length;
   const nseg = closed ? m : m - 1;
   const dirs = [];
@@ -850,12 +869,16 @@ export function sweep(shape, points, o) {
   const frac = [0];
   for (let j = 0; j < nseg; j++) frac.push(frac[j] + len(sub(path[(j + 1) % m], path[j])));
   const total = frac[nseg];
+  // the ends of the given path are 0 and 1 (round ends lie past them)
+  const f0 = frac[lead], f1 = frac[lead + core - 1];
   let anySize = false, pointed = false;
   const sections = [];
   for (let i = 0; i < m; i++) {
-    const t = frac[i] / total;
+    const t = roundEnds ? Math.min(1, Math.max(0, (frac[i] - f0) / (f1 - f0))) : frac[i] / total;
     let s = scaleAt(t);
     s = Array.isArray(s) ? s : [s, s];
+    if (roundEnds && s.length === 2) s = [s[0] * mul[i], s[1] * mul[i]];
+    if (roundEnds && mul[i] < 1e-9) s = [0, 0];
     if (s.length !== 2 || !s.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) throw new Error(`rasm: sweep scale must give a number of 0 or more (or [sx, sy]) all along the path; at ${Math.round(t * 100)}% it gave ${show(scaleAt(t))}.`);
     if (s[0] > 0 && s[1] > 0) anySize = true; else pointed = true;
     const tw = twistAt(t);
@@ -911,7 +934,7 @@ export function sweep(shape, points, o) {
       }
     }
   }
-  if (!closed && o.cap !== false) {
+  if (!closed && o.cap !== false && !roundEnds) {
     const tris = triangulate(loops, spanOf(pos));
     const at = (flatIndex, j) => {
       let l = 0, i = flatIndex;
@@ -928,7 +951,7 @@ export function sweep(shape, points, o) {
 export function tube(points, r, o) {
   const { seg = 16, ...rest } = options(o, 'tube', ['seg', ...SWEEP_OPTIONS.filter((k) => k !== 'up')]);
   positive(r, 'tube radius');
-  return sweep(circle(r, seg), points, rest);
+  return sweep(circle(r, seg), points, { ...rest, seg });
 }
 
 // ---------------------------------------------------------------- loft

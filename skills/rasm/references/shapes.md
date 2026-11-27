@@ -79,7 +79,7 @@ Unless noted, a solid stands on z = 0 centred in x and y, so `.at(x, y, 0)` puts
 | `k.wedge(w, d, h)` | ramp rising toward the back (+y) | |
 | `k.lathe(profile, o)` | `[[radius, z], ...]` revolved about the vertical axis | `seg` 48; `cap` true; `closed` (ring section); `angle` 360; `axis`. z values are kept: not moved to the ground |
 | `k.loft(sections, o)` | a skin through `[{ shape, z, scale, rotate, at }, ...]` | `smooth` false; `steps`; `cap` true; `axis`. z values are kept |
-| `k.tube(points, r, o)` | round tube along a path | absolute coordinates; `seg` 16 sides; `smooth` true; `closed`; `scale`; `twist`; `cap` |
+| `k.tube(points, r, o)` | round tube along a path | absolute coordinates; `seg` 16 sides; `smooth` true; `closed`; `scale`; `twist`; `cap` true (flat), false (open) or `'round'` |
 | `k.sweep(shape, points, o)` | any cross-section along a path | as `tube`, plus `up`. The shape's y axis is up |
 | `k.surface(fn, nu, nv, o)` | `fn(u, v) => [x, y, z]` for u, v in 0..1 | absolute coordinates; 24 x 24 steps; `closedU`, `closedV`, `thickness`, `base`, `flip` |
 | `k.polyhedron(vertices, faces, o)` | corner points and faces as lists of corner numbers | absolute coordinates; faces may be listed either way round; `crease` 8 |
@@ -221,6 +221,7 @@ k.mesh(k.geo.mergeGeos([bent, k.geo.mapGeo(k.geo.sphere(0.3), (x, y, z) => [x + 
 | a handle | `k.tube(k.arc(0.5, -90, 90, { plane: 'xz', at: [1.1, 0, 0.8] }), 0.08)` |
 | a spring | `k.tube(k.helix(0.5, 0.3, 6), 0.06)` |
 | a flat spiral | `k.tube(k.helix(0.1, 0, 4, { r2: 1.2 }), 0.04).sit()` |
+| a sausage, or an arm with round ends | `k.tube(k.polyline([[0, 0, 0.3], [0, 0, 1.5], [1, 0, 1.5]], { round: 0.3 }), 0.2, { cap: 'round', smooth: false })` |
 | a hanging cable | `k.tube(k.hang([-3, 0, 3], [3, 0, 3], 1), 0.05)` |
 | a frame, belt or chain round an outline | `k.tube(k.loop(k.pill(3, 1), { plane: 'xz' }), 0.06, { closed: true, smooth: false }).sit()` |
 | a wheel standing up | `k.torus(1, 0.2, { axis: 'y' }).sit()` |

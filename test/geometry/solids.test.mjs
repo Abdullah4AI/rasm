@@ -496,3 +496,18 @@ test('closed sweeps with a twist: seamless when the section repeats at that angl
   const moebius = (u, v) => { const a = u * TAU, w = (v - 0.5) * 0.6; return [(1 + w * Math.cos(a / 2)) * Math.cos(a), (1 + w * Math.cos(a / 2)) * Math.sin(a), 1 + w * Math.sin(a / 2)]; };
   assert.throws(() => S3.surface(moebius, 48, 4, { thickness: 0.05 }), /rasm: surface thickness needs a surface with two sides.*k\.sweep/);
 });
+
+test("tube and sweep cap: 'round' end in a dome with no line at the join", () => {
+  const straight = S3.tube([[0, 0, 0], [0, 0, 2]], 0.3, { cap: 'round', seg: 24 });
+  const { an, volume } = assertClosed(straight, 'sausage');
+  assert.equal(an.stats.hard, 0, 'no crease at the join or anywhere');
+  const b = S3.geoBounds(straight);
+  close(b.min[2], -0.3, 1e-6); close(b.max[2], 2.3, 1e-6);
+  near(volume, kappa(24) * 0.09 * 2 + (4 / 3) * Math.PI * 0.027, 0.04);
+  assertClosed(S3.tube(S3.polyline([[0, 0, 0], [0, 0, 2], [1, 0, 2]], { round: 0.4 }), 0.2, { cap: 'round', smooth: false }), 'a bent arm');
+  assertClosed(S3.tube([[0, 0, 0], [0, 0, 2]], 0.3, { cap: 'round', scale: [1, 0.5] }), 'a tapered arm');
+  assertClosed(S3.sweep(S2.rect(0.4, 0.2), [[0, 0, 0], [2, 0, 0]], { cap: 'round' }), 'a flat bar with round ends');
+  assert.throws(() => S3.sweep(S2.ring(0.4, 0.2), [[0, 0, 0], [2, 0, 0]], { cap: 'round' }), /rasm: cap: 'round' needs a section without holes/);
+  assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0], [1, 1, 0]], 0.1, { cap: 'round', closed: true }), /a closed path has none/);
+  assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 0.1, { cap: 'dome' }), /rasm: sweep cap must be true \(flat\), false \(open\) or 'round'/);
+});
