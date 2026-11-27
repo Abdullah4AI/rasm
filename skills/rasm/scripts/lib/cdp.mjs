@@ -7,10 +7,13 @@
 //     reason (including an uncaught error) and on SIGINT / SIGTERM / SIGHUP;
 //   - the temporary profile folder is removed in all of those cases;
 //   - nothing waits forever: every command has a deadline, and a browser that dies fails the pending commands at once;
+//   - no pipe is shared with the browser: its messages go to a file in its own profile folder. A browser starts
+//     helper processes (a crash handler among them) that inherit its output and can outlive it; with a pipe, one
+//     such orphan kept this process from ever exiting;
 //   - the page cannot reach the network: every host except this machine is sent to a dead proxy.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, readdirSync, statSync, openSync, closeSync, readFileSync } from 'node:fs';
 import { tmpdir, platform, homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -177,14 +180,19 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
     ...args, 'about:blank',
   ].filter(Boolean);
 
-  let proc;
-  try { proc = spawn(path, flags, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); }
-  catch (e) { removeProfile(profile); throw new CdpError(`Could not start ${path}: ${e.message}`); }
+  // What the browser says goes to a file, never to a pipe (see the promises at the top of this file).
+  const logFile = join(profile, 'rasm-browser.log');
+  const said = () => { try { return readFileSync(logFile, 'utf8').slice(-8000); } catch { return ''; } };
+  let proc, logFd = null;
+  try {
+    logFd = openSync(logFile, 'w');
+    proc = spawn(path, flags, { stdio: ['ignore', 'ignore', logFd], windowsHide: true });
+  } catch (e) { removeProfile(profile); throw new CdpError(`Could not start ${path}: ${e.message}`); }
+  finally { if (logFd !== null) { try { closeSync(logFd); } catch { /* the browser has its own copy */ } } }
   const entry = { proc, profile };
   live.add(entry);
   hook();
 
-  let stderr = '';
   let gone = null;                 // why the browser is no longer usable
   let ws = null;
   const pending = new Map();
@@ -195,11 +203,15 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
     pending.clear();
   };
   const forget = () => { live.delete(entry); if (!live.size) unhook(); };
-  const kill = () => new Promise((done) => {
+  // End the browser process. `grace` ms are given first to a browser that was asked to close and is on its way out:
+  // killing it in the middle of that can leave a helper process of its own behind.
+  const kill = (grace = 0) => new Promise((done) => {
     if (proc.exitCode !== null || proc.signalCode !== null) return done();
-    const t = setTimeout(done, 3000);
-    proc.once('exit', () => { clearTimeout(t); done(); });
-    try { proc.kill('SIGKILL'); } catch { clearTimeout(t); done(); }
+    let wait = null;
+    const t = setTimeout(done, grace + 3000);
+    proc.once('exit', () => { clearTimeout(t); clearTimeout(wait); done(); });
+    const hard = () => { try { proc.kill('SIGKILL'); } catch { clearTimeout(t); done(); } };
+    if (grace > 0) wait = setTimeout(hard, grace); else hard();
   });
   const abort = async (message) => {
     failAll(message);
@@ -209,19 +221,18 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
     forget();
     return new CdpError(message);
   };
-  const hint = () => (stderr.trim() ? `\nThe browser said: ${stderr.trim().split('\n').slice(-4).join(' | ').slice(-500)}` : '');
+  const hint = () => { const text = said().trim(); return text ? `\nThe browser said: ${text.split('\n').slice(-4).join(' | ').slice(-500)}` : ''; };
 
   let wsUrl;
   try {
     wsUrl = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`${path} did not open its debugging port within ${timeout} ms.`)), timeout);
-      proc.stderr.on('data', (d) => {
-        stderr = (stderr + d).slice(-8000);
-        const m = /DevTools listening on (ws:\/\/\S+)/.exec(stderr);
-        if (m) { clearTimeout(timer); resolve(m[1]); }
-      });
-      proc.once('exit', (code, signal) => { clearTimeout(timer); reject(new Error(`${path} exited at once (${signal || `code ${code}`}).`)); });
-      proc.once('error', (e) => { clearTimeout(timer); reject(new Error(`Could not start ${path}: ${e.message}`)); });
+      let settled = false;
+      const settle = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); clearInterval(poll); fn(value); };
+      const timer = setTimeout(() => settle(reject, new Error(`${path} did not open its debugging port within ${timeout} ms.`)), timeout);
+      // the browser announces its debugging address in its log within a few hundred milliseconds
+      const poll = setInterval(() => { const m = /DevTools listening on (ws:\/\/\S+)/.exec(said()); if (m) settle(resolve, m[1]); }, 25);
+      proc.once('exit', (code, signal) => settle(reject, new Error(`${path} exited at once (${signal || `code ${code}`}).`)));
+      proc.once('error', (e) => settle(reject, new Error(`Could not start ${path}: ${e.message}`)));
     });
   } catch (e) {
     throw await abort(`${e.message}${hint()}\nRun \`rasm doctor\`, or set RASM_CHROME to another Chromium-family browser.`);
@@ -272,10 +283,11 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
   function close() {
     if (closing) return closing;
     closing = (async () => {
-      if (!gone) { try { await send('Browser.close', {}, undefined, 1500); } catch { /* it is killed below */ } }
+      let asked = false;
+      if (!gone) { try { await send('Browser.close', {}, undefined, 1500); asked = true; } catch { /* it is killed below */ } }
       failAll('The browser was closed.');
       try { ws.close(); } catch { /* ignore */ }
-      await kill();
+      await kill(asked ? 2000 : 0);
       await removeProfileSoon(profile);
       forget();
     })();
