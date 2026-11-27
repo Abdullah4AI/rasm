@@ -8,7 +8,7 @@
 
 import {
   WebGLRenderTarget, DepthTexture, UnsignedIntType, NearestFilter, ShaderMaterial, DoubleSide, Vector2, Vector3, Vector4,
-  Mesh, BufferGeometry, Float32BufferAttribute, Scene, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, AddEquation,
+  Mesh, BufferGeometry, Float32BufferAttribute, Scene, CustomBlending, NoBlending, OneFactor, OneMinusSrcAlphaFactor, AddEquation,
 } from '../three.js';
 
 const ID_VERT = /* glsl */ `
@@ -27,8 +27,6 @@ uniform sampler2D uDepth;
 uniform vec2 uRes;
 uniform float uStep;        // depth change of a 45 degree surface across one pixel
 uniform float uWidth;       // line width in device pixels (1..3)
-uniform vec3 uColor;
-uniform float uAlpha;
 varying vec2 vUv;
 
 vec4 idAt(vec2 p) { return texture2D(uIds, p / uRes); }
@@ -58,8 +56,27 @@ void main() {
     s = max(s, seam(p - vec2(o, 0.0), vec2(1.0, 0.0)));
     s = max(s, seam(p - vec2(0.0, o), vec2(0.0, 1.0)));
   }
-  if (s <= 0.0) discard;
-  float a = s * uAlpha;
+  gl_FragColor = vec4(s);      // a mask: where the seam is, and how opaque the two parts are
+}
+`;
+
+// The mask is hard-edged (a pixel is on the seam or it is not), which would stair-step beside the smooth lines.
+// The second pass softens it over the four neighbours and scales it so the line carries the width it was asked for.
+const DRAW_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uMask;
+uniform vec2 uRes;
+uniform float uGain;
+uniform vec3 uColor;
+uniform float uAlpha;
+varying vec2 vUv;
+void main() {
+  vec2 px = 1.0 / uRes;
+  float m = 0.5 * texture2D(uMask, vUv).r
+    + 0.125 * (texture2D(uMask, vUv + vec2(px.x, 0.0)).r + texture2D(uMask, vUv - vec2(px.x, 0.0)).r
+             + texture2D(uMask, vUv + vec2(0.0, px.y)).r + texture2D(uMask, vUv - vec2(0.0, px.y)).r);
+  float a = clamp(m * uGain, 0.0, 1.0) * uAlpha;
+  if (a <= 0.003) discard;
   gl_FragColor = vec4(uColor * a, a);
 }
 `;
@@ -78,23 +95,35 @@ export class SeamPass {
     this.idMaterial.isSeamId = true;
     const g = new BufferGeometry();
     g.setAttribute('position', new Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    this.mask = new WebGLRenderTarget(1, 1, { depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter });
     this.material = new ShaderMaterial({
       vertexShader: FS_VERT, fragmentShader: SEAM_FRAG,
       uniforms: {
         uIds: { value: this.target.texture }, uDepth: { value: depthTexture }, uRes: { value: new Vector2(1, 1) },
-        uStep: { value: 1e-4 }, uWidth: { value: 1 }, uColor: { value: new Vector3(0.5, 0.5, 0.5) }, uAlpha: { value: 1 },
+        uStep: { value: 1e-4 }, uWidth: { value: 1 },
+      },
+      depthTest: false, depthWrite: false, blending: NoBlending,
+    });
+    this.drawMaterial = new ShaderMaterial({
+      vertexShader: FS_VERT, fragmentShader: DRAW_FRAG,
+      uniforms: {
+        uMask: { value: this.mask.texture }, uRes: { value: new Vector2(1, 1) }, uGain: { value: 1 },
+        uColor: { value: new Vector3(0.5, 0.5, 0.5) }, uAlpha: { value: 1 },
       },
       depthTest: false, depthWrite: false, transparent: true,
       blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
       blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
     });
-    const quad = new Mesh(g, this.material);
-    quad.frustumCulled = false;
+    this.quad = new Mesh(g, this.material);
+    this.quad.frustumCulled = false;
     this.scene = new Scene();
-    this.scene.add(quad);
+    this.scene.add(this.quad);
   }
 
-  setSize(w, h) { this.target.setSize(w, h); this.material.uniforms.uRes.value.set(w, h); }
+  setSize(w, h) {
+    this.target.setSize(w, h); this.mask.setSize(w, h);
+    this.material.uniforms.uRes.value.set(w, h); this.drawMaterial.uniforms.uRes.value.set(w, h);
+  }
 
   /**
    * Give a fill mesh its number. Call once per part. `opacity` is read each frame through the getter.
@@ -124,15 +153,28 @@ export class SeamPass {
     gl.render(scene, camera);
     scene.overrideMaterial = null;
 
+    // 2. the mask: which pixels lie on a seam
     const u = this.material.uniforms;
     // one device pixel sideways is viewH / (cssH * dpr) world units; in depth-buffer units divide by the depth range
     u.uStep.value = look.viewH / (look.cssH * look.dpr) / Math.max(camera.far - camera.near, 1e-6);
-    u.uWidth.value = Math.max(1, Math.min(3, Math.round(look.width * look.dpr)));
-    u.uColor.value.set(look.color[0], look.color[1], look.color[2]);
-    u.uAlpha.value = look.alpha;
+    const want = look.width * look.dpr;                       // the line width asked for, in device pixels
+    const px = Math.max(1, Math.min(3, Math.round(want)));    // the mask is this many whole pixels wide
+    u.uWidth.value = px;
+    this.quad.material = this.material;
+    gl.setRenderTarget(this.mask);
+    gl.setClearColor(0x000000, 0);
+    gl.clear(true, false, false);
+    gl.render(this.scene, camera);
+
+    // 3. draw it, softened, in the crease tone
+    const d = this.drawMaterial.uniforms;
+    d.uGain.value = want / px;
+    d.uColor.value.set(look.color[0], look.color[1], look.color[2]);
+    d.uAlpha.value = look.alpha;
+    this.quad.material = this.drawMaterial;
     gl.setRenderTarget(into);
     gl.render(this.scene, camera);
   }
 
-  dispose() { this.target.dispose(); this.idMaterial.dispose(); this.material.dispose(); }
+  dispose() { this.target.dispose(); this.mask.dispose(); this.idMaterial.dispose(); this.material.dispose(); this.drawMaterial.dispose(); }
 }
