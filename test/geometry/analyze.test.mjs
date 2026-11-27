@@ -319,3 +319,46 @@ test('a crease that dips a little under the angle part of the way along is drawn
   const cyl = S3.extrude(S2.circle(1, 12), 2);
   assert.equal(analyze(cyl.positions, cyl.indices).stats.hard, 24);
 });
+
+test('a short crease cannot pull a long run of faint edges into a line (stray lines along fillets)', () => {
+  // a folded strip whose pieces have their own lengths: [length, fold angle]
+  const ridge = (pieces) => {
+    const pos = [], idx = [];
+    let x = 0;
+    for (const [l, deg] of pieces) {
+      const half = (deg / 2) * (Math.PI / 180), c = Math.cos(half), s = Math.sin(half), b = pos.length / 3;
+      pos.push(x, 0, 0, x + l, 0, 0, x, -c, -s, x + l, -c, -s, x, c, -s, x + l, c, -s);
+      idx.push(b, b + 1, b + 5, b, b + 5, b + 4, b, b + 2, b + 3, b, b + 3, b + 1);
+      x += l;
+    }
+    return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx) };
+  };
+  const ridgeLength = (geo) => {
+    const an = analyze(geo.positions, geo.indices, { crease: 32 });
+    let l = 0;
+    for (let i = 0; i < an.hard.length; i += 4) {
+      const a = an.hard[i], b = an.hard[i + 1];
+      if (an.P[3 * a + 1] === 0 && an.P[3 * b + 1] === 0) l += Math.abs(an.P[3 * a] - an.P[3 * b]);
+    }
+    return l;
+  };
+  // a 0.01 crease followed by 3 units of 22 degree folds: only the crease is drawn
+  close(ridgeLength(ridge([[0.01, 40], ...Array(30).fill([0.1, 22])])), 0.01, 1e-6);
+  // a long crease still bridges a short dip, from either side
+  close(ridgeLength(ridge([[1, 40], [0.5, 25], [0.5, 25], [1, 40]])), 3, 1e-6);
+  close(ridgeLength(ridge([[1, 40], [0.5, 25], [0.5, 25]])), 2, 1e-6);
+  // a filleted organic outline: one rim, not extra lines along the fillet
+  const pebble = S3.extrude(S2.spline([[0.52, 0.04], [0.76, 0.57], [0.36, 1.11], [-0.23, 0.96], [-0.63, 0.31], [-1.41, -0.01], [-0.4, -0.32], [-0.3, -1.11], [0.36, -1.26], [0.66, -0.41]]), 0.5, { round: 0.1 });
+  const an = analyze(pebble.positions, pebble.indices, { crease: 32 });
+  const before = analyze(pebble.positions, pebble.indices, { crease: 32 * 0.6 + 1e-9 }).stats.hard;
+  let promoted = 0;
+  for (let i = 0; i < an.hard.length; i += 4) {
+    const c0 = an.hard[i + 2], c1 = an.hard[i + 3];
+    if (c0 === c1) continue;
+    const a = an.hard[i], b = an.hard[i + 1];
+    const n = (o) => { const u = [0, 1, 2].map((q) => an.P[3 * b + q] - an.P[3 * a + q]), v = [0, 1, 2].map((q) => an.P[3 * o + q] - an.P[3 * a + q]); const w = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const l = Math.hypot(...w); return w.map((q) => q / l); };
+    const n0 = n(c0), n1 = n(c1), d = -(n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2]);
+    if (d > Math.cos(32 * Math.PI / 180)) promoted++;
+  }
+  assert.ok(promoted <= 12 && before > 100, `${promoted} faint fillet edges drawn as creases`);
+});
