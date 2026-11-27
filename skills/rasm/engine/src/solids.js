@@ -751,10 +751,20 @@ export function sweep(shape, points, o = {}) {
     for (let k = 0; k < 64; k++) {
       const a = twistAt(k / 64), b = twistAt((k + 1) / 64), c = twistAt((k + 0.5) / 64);
       if (Number.isFinite(a) && Number.isFinite(b)) turned += Math.abs(b - a) * DEG;
-      const s0 = scaleAt(k / 64), s1 = scaleAt((k + 1) / 64), sm = scaleAt((k + 0.5) / 64);
-      const flat = (v) => (Array.isArray(v) ? v : [v, v]);
-      if (typeof o.scale === 'function' && [0, 1].some((q) => Math.abs(flat(sm)[q] - (flat(s0)[q] + flat(s1)[q]) / 2) > 1e-9)) bends = true;
       if (Number.isFinite(c) && Math.abs(c - (a + b) / 2) > 1e-9) bends = true;
+    }
+    if (typeof o.scale === 'function') {
+      // a size that is not a straight line from start to end needs rings along straight runs. Test against that
+      // line, not piece by piece: a kink that falls on a sample (at a half, a quarter ...) has straight pieces
+      // either side of it and would pass unseen.
+      const flat = (v) => (Array.isArray(v) ? v : [v, v]);
+      const s0 = flat(scaleAt(0)), s1 = flat(scaleAt(1));
+      for (let k = 1; k < 256 && !bends; k++) {
+        for (const t of [k / 256, (k - 0.382) / 256]) {
+          const st = flat(scaleAt(t));
+          if ([0, 1].some((q) => Math.abs(st[q] - (s0[q] + (s1[q] - s0[q]) * t)) > 1e-9 * (1 + Math.abs(s0[q]) + Math.abs(s1[q])))) bends = true;
+        }
+      }
     }
     const pieces = Math.max(Math.ceil(turned / (12 * DEG) - 1e-9), bends ? 24 : 1);
     const longest = whole_ / pieces;

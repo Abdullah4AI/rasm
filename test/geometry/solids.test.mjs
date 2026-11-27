@@ -426,3 +426,29 @@ test('geo helpers: fromGeometry, mapGeo, mergeGeos, geoBounds', () => {
   assert.throws(() => S3.mergeGeos([]), /rasm: mergeGeos\(\) needs/);
   assert.throws(() => S3.mergeGeos([geo, {}]), /rasm: mergeGeos\(\) needs/);
 });
+
+test('sweep scale: a function with a kink is followed on a straight run, wherever the kink falls', () => {
+  // radius of the tube at height z: the largest distance from the axis among the points at that height
+  const radiusAt = (geo, z) => {
+    let r = -1;
+    for (let i = 0; i < geo.positions.length; i += 3) if (Math.abs(geo.positions[i + 2] - z) < 1e-6) r = Math.max(r, Math.hypot(geo.positions[i], geo.positions[i + 1]));
+    return r;
+  };
+  const straight = [[0, 0, 0], [0, 0, 2]];
+  const hourglass = S3.tube(straight, 0.5, { scale: (t) => 0.3 + 1.4 * Math.abs(t - 0.5) });
+  assertClosed(hourglass, 'hourglass');
+  close(radiusAt(hourglass, 1), 0.15, 1e-6, 'the waist');
+  close(radiusAt(hourglass, 0), 0.5, 1e-6, 'the foot');
+  const spindle = S3.tube(straight, 0.5, { scale: (t) => 1 - Math.abs(2 * t - 1) });
+  assertClosed(spindle, 'spindle');
+  close(radiusAt(spindle, 1), 0.5, 1e-6, 'the spindle is full width in the middle');
+  for (const kink of [0.25, 0.75, 0.125, 0.3]) {
+    const tent = S3.tube(straight, 0.5, { scale: (t) => (t < kink ? 1 + t : 1 + kink - (t - kink)) });
+    assertClosed(tent, `kink at ${kink}`);
+    assert.ok(tent.positions.length / 3 > 16 * 10, `kink at ${kink}: rings were added along the run`);
+  }
+  // [sx, sy] from a function, kinked at the middle
+  assertClosed(S3.sweep(S2.rect(1, 1), straight, { scale: (t) => [1, 1.5 - Math.abs(t - 0.5)] }), 'two-axis kink');
+  // a function that is a straight line still gets only its two end rings
+  assert.equal(S3.tube(straight, 1, { seg: 12, scale: (t) => 1 - 0.5 * t }).positions.length / 3, 24);
+});
