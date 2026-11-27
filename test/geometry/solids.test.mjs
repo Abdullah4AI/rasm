@@ -484,3 +484,15 @@ test('lathe checks its profile: a forgotten closed loop, a profile that crosses 
   }
   assert.ok(built > 50 && refused > 5, `${built} built, ${refused} refused`);
 });
+
+test('closed sweeps with a twist: seamless when the section repeats at that angle, refused otherwise', () => {
+  const ring = S3.loopPath(S2.circle(1.3, 64));
+  assertClosed(S3.sweep(S2.rect(0.7, 0.08), ring, { closed: true, smooth: false, twist: 180 }), 'a band with a half twist', { euler: 0 });
+  assertClosed(S3.sweep(S2.rect(0.3, 0.3), ring, { closed: true, smooth: false, twist: 90 }), 'a square bar with a quarter twist', { euler: 0 });
+  assertClosed(S3.sweep(S2.ngon(3, 0.2), ring, { closed: true, twist: 120 }), 'a three-lobed bar', { euler: 0 });
+  assertClosed(S3.sweep(S2.rect(0.7, 0.08), ring, { closed: true, smooth: false, twist: 720 }), 'two whole turns', { euler: 0 });
+  assert.throws(() => S3.sweep(S2.rect(0.7, 0.08), ring, { closed: true, smooth: false, twist: 45 }), /rasm: a closed sweep with a twist of 45 degrees would crack where its ends meet/);
+  // a one-sided surface cannot be given a thickness
+  const moebius = (u, v) => { const a = u * TAU, w = (v - 0.5) * 0.6; return [(1 + w * Math.cos(a / 2)) * Math.cos(a), (1 + w * Math.cos(a / 2)) * Math.sin(a), 1 + w * Math.sin(a / 2)]; };
+  assert.throws(() => S3.surface(moebius, 48, 4, { thickness: 0.05 }), /rasm: surface thickness needs a surface with two sides.*k\.sweep/);
+});

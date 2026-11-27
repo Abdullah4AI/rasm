@@ -864,8 +864,26 @@ export function sweep(shape, points, o) {
   }
   if (!anySize) throw new Error('rasm: sweep scale is 0 all along the path, which leaves nothing. Use a scale greater than 0 for at least part of it.');
 
+  // A closed path with a twist: the last ring meets the first turned by the whole twist. That closes only if
+  // the section looks the same turned by it (any multiple of 360; 90 for a square ...), and then each point
+  // meets the one it has turned onto.
+  let seamShift = null;
+  if (closed && o.twist !== undefined) {
+    const T = twistAt(1) - twistAt(0);
+    const c = Math.cos(T * DEG), sn = Math.sin(T * DEG);
+    const tol = 1e-6 * Math.max(...loops.flat().map((p) => Math.hypot(p[0], p[1])));
+    seamShift = loops.map((loop) => {
+      const n = loop.length;
+      const turned = loop.map(([x, y]) => [x * c - y * sn, x * sn + y * c]);
+      for (let shift = 0; shift < n; shift++) {
+        if (turned.every((q, i) => Math.hypot(q[0] - loop[(i + shift) % n][0], q[1] - loop[(i + shift) % n][1]) <= tol)) return shift;
+      }
+      return -1;
+    });
+    if (seamShift.includes(-1)) throw new Error(`rasm: a closed sweep with a twist of ${Math.round(T * 1000) / 1000} degrees would crack where its ends meet: the section does not look the same turned by that much. Use a twist that is a whole number of turns (360, 720 ...), or one the section repeats at (90 for a square, 180 for a rectangle centred on the path).`);
+  }
   const pos = [], idx = [], bases = [];
-  for (const loop of loops) {
+  for (const [li, loop] of loops.entries()) {
     const n = loop.length;
     bases.push(pos.length / 3);
     const base = pos.length / 3;
@@ -887,9 +905,9 @@ export function sweep(shape, points, o) {
       }
     }
     for (let j = 0; j < nseg; j++) {
-      const j2 = (j + 1) % m;
+      const j2 = (j + 1) % m, sh = j2 === 0 && seamShift ? seamShift[li] : 0;
       for (let i = 0; i < n; i++) {
-        quad(pos, idx, base + j * n + i, base + j * n + ((i + 1) % n), base + j2 * n + ((i + 1) % n), base + j2 * n + i);
+        quad(pos, idx, base + j * n + i, base + j * n + ((i + 1) % n), base + j2 * n + ((i + 1 + sh) % n), base + j2 * n + ((i + sh) % n));
       }
     }
   }
@@ -1072,6 +1090,16 @@ export function surface(fn, nu = 24, nv = 24, o = {}) {
   let border = borderEdges(sheet.indices, count);
   if (!border.length && geoVolume(sheet) < 0) sheet = { ...sheet, indices: flipped(sheet.indices) };   // a closed skin faces outward
   if (o.thickness === undefined && o.base === undefined) return sheet;
+  {
+    // a one-sided sheet (a Moebius strip) has no back to grow a shell or a block from: after welding, two
+    // neighbouring triangles then run their shared edge the same way
+    const seen = new Set(), I = sheet.indices;
+    for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) {
+      const key = I[t + e] * count + I[t + ((e + 1) % 3)];
+      if (seen.has(key)) throw new Error(`rasm: surface ${o.thickness !== undefined ? 'thickness' : 'base'} needs a surface with two sides, and this one is one-sided (like a Moebius strip): it joins itself turned over. For a twisted band use k.sweep(k.rect(w, t), k.loop(...), { closed: true, twist: 180 }).`);
+      seen.add(key);
+    }
+  }
 
   const P = sheet.positions;
   if (o.base !== undefined) {

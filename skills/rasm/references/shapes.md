@@ -146,7 +146,8 @@ k.loft([{ shape: k.ellipse(0.3, 0.6), z: 0, scale: 0 }, { shape: k.ellipse(0.5, 
 it bends). `smooth: false` keeps straight runs with mitred corners. `scale` and `twist` vary the section along the
 path: a number, `[start, end]`, or a function of the fraction along it (0..1); a scale of 0 ends in a point.
 In `k.sweep` the shape is the cross-section seen from the end of the path looking back, with its y axis up, so a
-wide flat shape lies flat along a level path.
+wide flat shape lies flat along a level path. A `closed` sweep with a `twist` must turn by an angle its section
+repeats at (any whole turn; 180 for a centred rectangle, which makes a Moebius band; 90 for a square), or it is refused.
 
 ```js
 k.tube([[0, 0, 0], [0.2, 0, 0.9], [-0.2, 0.3, 1.7], [0.5, 0.2, 2.3]], 0.4, { scale: [1, 0] });
