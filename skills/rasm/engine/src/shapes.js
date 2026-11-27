@@ -327,12 +327,13 @@ const cross2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0
 /**
  * Look for two edges that cross, in one loop or between loops. Returns null when the loops are sound, or
  * { loopA, loopB, at: [x, y] } for the first crossing found. Edges that only touch at a shared corner do not count.
+ * `open` reads the loops as open lines: no edge from the last point back to the first.
  */
-export function findCrossing(loops) {
+export function findCrossing(loops, open = false) {
   const edges = [];
   loops.forEach((loop, li) => {
     const n = loop.length;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < (open ? n - 1 : n); i++) {
       const a = loop[i], b = loop[(i + 1) % n];
       edges.push({ a, b, li, i, n, minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]), minY: Math.min(a[1], b[1]), maxY: Math.max(a[1], b[1]) });
     }
@@ -388,14 +389,15 @@ function thinned(loop, eps) {
  * That covers a corner on another corner, two edges that run along each other, and an outline that doubles back
  * along itself. `eps` is how near counts as touching. Returns null, or { loopA, loopB, at: [x, y] } for the first
  * touch found (the corner of loop B that lies on loop A). findCrossing() finds the edges that cross.
+ * `open` reads the loops as open lines; `skip(point)` true lets a touch at that point pass.
  */
-export function findTouch(loops, eps = touchTol(loops)) {
+export function findTouch(loops, eps = touchTol(loops), { open = false, skip = null } = {}) {
   const edges = [];
   loops.forEach((raw, li) => {
     // points nearer than eps are one point here, so a run of very short edges is not taken for a fold
-    const loop = thinned(raw, eps), n = loop.length;
-    if (n < 3) return;
-    for (let i = 0; i < n; i++) {
+    const loop = open ? raw.filter((p, i) => i === 0 || Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]) > eps) : thinned(raw, eps), n = loop.length;
+    if (n < (open ? 2 : 3)) return;
+    for (let i = 0; i < (open ? n - 1 : n); i++) {
       const j = (i + 1) % n, a = loop[i], b = loop[j];
       edges.push({ a, b, li, i, j, minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]), minY: Math.min(a[1], b[1]), maxY: Math.max(a[1], b[1]) });
     }
@@ -410,7 +412,7 @@ export function findTouch(loops, eps = touchTol(loops)) {
       // each end of one edge against the other edge, except an end the two edges share
       for (const [p, pi, g, h] of [[f.a, f.i, e, f], [f.b, f.j, e, f], [e.a, e.i, f, e], [e.b, e.j, f, e]]) {
         if (same && (pi === g.i || pi === g.j)) continue;
-        if (pointSegment(p, g.a, g.b) <= eps) return { loopA: g.li, loopB: h.li, at: [p[0], p[1]] };
+        if (pointSegment(p, g.a, g.b) <= eps && !(skip && skip(p))) return { loopA: g.li, loopB: h.li, at: [p[0], p[1]] };
       }
     }
   }

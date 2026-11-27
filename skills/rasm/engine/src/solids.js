@@ -11,7 +11,7 @@
 
 import { ShapeUtils, Vector2 } from '../three.js';
 import {
-  Shape2, insetLoopMerging, findCrossing, checkShape, circle, rrect, rect, signedArea, loopLength,
+  Shape2, insetLoopMerging, findCrossing, findTouch, touchTol, checkShape, circle, rrect, rect, signedArea, loopLength,
   startAtAngle, loopParams, sampleLoop, pointInLoop, finite, positive, notNegative, whole, insetKeepsClear,
 } from './shapes.js';
 import { weld, boundsOf, defaultWeld } from './edges.js';
@@ -335,6 +335,11 @@ export function lathe(profile, o = {}) {
   });
   const eps = 1e-9 * (scale || 1);
   pts = pts.map(([r, z]) => [r <= eps ? 0 : r, z]);
+  const where = (p) => `[${p.map((v) => Math.round(v * 1000) / 1000).join(', ')}]`;
+  {
+    const a = pts[0], b = pts[pts.length - 1];
+    if (!closed && pts.length > 2 && a[0] > 0 && Math.hypot(a[0] - b[0], a[1] - b[1]) <= eps) throw new Error(`rasm: the lathe profile ends where it starts (${where(a)}), so it is a closed loop: pass { closed: true } and leave out the repeated point.`);
+  }
   const capped = closed || o.cap !== false;
   if (!closed && capped) {
     if (pts[0][0] > 0) pts.unshift([0, pts[0][1]]);
@@ -346,6 +351,19 @@ export function lathe(profile, o = {}) {
   const m0 = pts.length;
   pts = pts.filter((p, i) => p[0] > 0 || (closed ? pts[(i + m0 - 1) % m0][0] > 0 || pts[(i + 1) % m0][0] > 0 : (i > 0 && pts[i - 1][0] > 0) || (i + 1 < m0 && pts[i + 1][0] > 0)));
   if (pts.length < 2 || pts.every((p) => p[0] === 0)) throw new Error('rasm: lathe() got a profile that lies on the axis, so there is nothing to revolve. Give at least one point a radius greater than 0.');
+  if (closed && pts.length < 3) throw new Error(`rasm: a closed lathe profile (a ring section) needs at least 3 different points [radius, z], got ${pts.length}.`);
+  // The profile (closed through the axis when it is capped) is the section of the solid: it must not cross or
+  // touch itself. Touching on the axis is allowed: two solids that meet in a point there.
+  const shell = !closed && !capped;
+  const hit = findCrossing([pts], shell);
+  if (hit) throw new Error(`rasm: the lathe profile crosses itself near [radius, z] = ${where(hit.at)}. List the points in order along the outline, and keep an inner wall clear of the outer one.`);
+  if (!shell && Math.abs(signedArea(pts)) <= 1e-9 * scale * scale) throw new Error('rasm: the lathe profile has no thickness: closed through the axis it encloses no area (all its points are at one height, or on one line). Give it some height, or pass { cap: false } for a thin shell.');
+  const touch = findTouch([pts], touchTol([pts]), { open: shell, skip: (p) => p[0] === 0 });
+  if (touch) {
+    // an end that is off the axis is capped by a flat disc to the axis, which may run over the rest of the profile
+    const capHint = !closed && capped ? ' Ends off the axis are capped flat to the axis; if the profile is a ring section that should not reach the axis, list it as a loop and pass { closed: true }.' : '';
+    throw new Error(`rasm: the lathe profile touches itself near [radius, z] = ${where(touch.at)}: a point lies on another part of the outline, or it runs back along itself. Keep the walls apart.${capHint}`);
+  }
 
   // faces point outward when the profile, closed through the axis, runs counter-clockwise in the (radius, z) plane
   let turn = signedArea(pts);

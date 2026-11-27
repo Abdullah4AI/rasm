@@ -159,6 +159,9 @@ test('the pitfalls in shapes.md describe what really happens', () => {
   // refusals named on the page
   assert.throws(() => k.loft([{ shape: k.ring(2, 1), z: 0 }, { shape: k.circle(1), z: 1 }]), /has a hole/);
   assert.throws(() => k.lathe([[1, 0], [-1, 1]]), /must not be negative/);
+  assert.throws(() => k.lathe([[0, 0], [1, 0], [1.3, 1.4], [1.4, 1.4], [0.9, 0.12], [0, 0.12]]), /lathe profile crosses itself near \[radius, z\]/);
+  assert.throws(() => k.lathe([[1, 0], [1.4, 0], [1.4, 0.8], [1, 0.8], [1, 0]]), /pass \{ closed: true \}/);
+  assert.throws(() => k.lathe([[0.5, 0.4], [1.3, 0.4]]), /no thickness/);
   assert.throws(() => k.prism(k.shape([[0, 0], [2, 2], [2, 0], [0, 1.5]]), 1), /crosses itself near \[/);
   assert.throws(() => k.prism(k.rect(2, 2).hole(k.circle(0.5), 1, 0), 1), /a hole crosses the outline/);
   assert.throws(() => k.prism(k.rect(4, 2).hole(k.circle(0.5), 0.2, 0).hole(k.circle(0.5), -0.2, 0), 1), /two holes of its shape overlap/);

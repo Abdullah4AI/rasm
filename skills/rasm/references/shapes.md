@@ -116,7 +116,8 @@ k.hull([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0.5, 0.5, 1.2], [-0.5, -0
 
 **`k.lathe`** The profile is drawn in a half plane: radius to the right, z up. List the points in order along the
 outline, either way round. Ends that are off the axis are capped flat. Go up the outside and back down the inside
-for a thick-walled vessel. `closed: true` is for a section that never touches the axis (a ring).
+for a thick-walled vessel. `closed: true` is for a section that never touches the axis (a ring): list the loop
+once, without repeating the first point at the end (a profile that ends where it starts without `closed` is refused).
 `angle` less than 360 gives a slice, starting on +x and turning counter-clockwise, with flat cut faces.
 
 ```js
@@ -268,8 +269,10 @@ retro-terminal example).
   radius larger than half the width, and sweep it with `smooth: false`.
 - **A smooth path overshoots sharp corners.** The curve passes through every point and swings wide to do it. For
   straight runs with true corners use `smooth: false`; for rounded corners of a known radius use `k.polyline`.
-- **Lathe profiles must stay on one side of the axis** (radius 0 or more) and must not cross themselves. A profile
-  that touches the axis in the middle makes two solids that meet in a point.
+- **Lathe profiles must stay on one side of the axis** (radius 0 or more), must enclose some area, and must not
+  cross or touch themselves, counting the flat caps from each end to the axis: an inner wall that crosses the outer
+  one is refused and the error names the place. A profile that touches the axis in the middle makes two solids that
+  meet in a point.
 - **Loft sections are solid outlines.** A section with a hole is refused. Very different neighbours (a long thin
   bar under a circle) are joined by fractions of their perimeter, which shears the wall; add a section between.
   In the shaded styles (duo, tint) the edge of the shadow on such a wall can look stepped.

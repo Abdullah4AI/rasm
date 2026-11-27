@@ -452,3 +452,33 @@ test('sweep scale: a function with a kink is followed on a straight run, whereve
   // a function that is a straight line still gets only its two end rings
   assert.equal(S3.tube(straight, 1, { seg: 12, scale: (t) => 1 - 0.5 * t }).positions.length / 3, 24);
 });
+
+test('lathe checks its profile: a forgotten closed loop, a profile that crosses or touches itself, or no thickness', () => {
+  assert.throws(() => S3.lathe([[1, 0], [1.4, 0], [1.4, 0.8], [1, 0.8], [1, 0]]), /rasm: the lathe profile ends where it starts \(\[1, 0\]\), so it is a closed loop: pass \{ closed: true \}/);
+  assert.throws(() => S3.lathe([[0.5, 0.4], [1.3, 0.4]]), /rasm: the lathe profile has no thickness/);
+  assert.throws(() => S3.lathe([[0, 1], [1, 1]]), /rasm: the lathe profile has no thickness/);
+  assert.throws(() => S3.lathe([[0, 0], [1, 0], [1.3, 1.4], [1.4, 1.4], [0.9, 0.12], [0, 0.12]]), /rasm: the lathe profile crosses itself near \[radius, z\] = \[/);
+  assert.throws(() => S3.lathe([[1, 0], [1, 1], [2, 1], [1, 1], [1, 2]]), /rasm: the lathe profile touches itself near \[radius, z\] = \[1, 1\]/);
+  assert.throws(() => S3.lathe([[0.5, 0], [0.5, 1], [1.5, 1], [1.5, 0.8], [0.7, 0.8], [0.7, 0]]), /touches itself .*pass \{ closed: true \}/);
+  assert.throws(() => S3.lathe([[1, 0], [2, 0]], { closed: true }), /rasm: a closed lathe profile .*at least 3/);
+  assert.throws(() => S3.lathe([[1, 0], [2, 1], [2, 0], [1, 1]], { closed: true }), /rasm: the lathe profile crosses itself/);
+  // an open shell is checked as an open line: it may wind back under its start without a closing edge in the way
+  assert.throws(() => S3.lathe([[1, 1], [1, 0], [0.5, 0], [0.5, 2]]), /rasm: the lathe profile crosses itself/);   // capped, the cap at z 1 cuts the wall
+  assertClosed(S3.lathe([[1, 1], [1, 0], [0.5, 0], [0.5, 0.5]], { seg: 16 }), 'a hook profile');
+  assert.ok(S3.lathe([[1, 1], [1, 0], [0.5, 0], [0.5, 2]], { cap: false }).indices.length > 0, 'an open hook shell builds');
+  assert.throws(() => S3.lathe([[1, 0], [1, 1], [0.5, 1], [1.5, 0.5]], { cap: false }), /rasm: the lathe profile crosses itself/);
+  // still allowed: touching the axis in the middle (two solids meeting in a point), runs along the axis
+  assert.ok(S3.lathe([[0, 0], [1, 0.5], [0, 1], [1, 1.5], [0, 2]]).indices.length > 0);
+  assertClosed(S3.lathe([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]), 'a profile that goes back down the axis');
+  // and random vases with walls that clear each other build closed; those whose walls cross are refused
+  const rng = mulberry32(83);
+  let built = 0, refused = 0;
+  for (let k = 0; k < 200; k++) {
+    const n = rng.int(3, 7), t = rng.range(0.02, 0.3);
+    const outer = Array.from({ length: n }, (_, i) => [rng.range(0.4, 1.5), (i / (n - 1)) * 2]);
+    const inner = outer.slice(1).reverse().map(([r, z]) => [r - t, z + t * rng.range(-1.5, 1.5)]).filter(([r]) => r > 0);
+    const profile = [[0, 0], ...outer, ...inner, [0, t]];
+    try { assertClosed(S3.lathe(profile, { seg: 16 }), `vase ${k}`); built++; } catch (e) { assert.match(e.message, /^rasm: the lathe profile (crosses|touches) itself/, `vase ${k}`); refused++; }
+  }
+  assert.ok(built > 50 && refused > 5, `${built} built, ${refused} refused`);
+});
