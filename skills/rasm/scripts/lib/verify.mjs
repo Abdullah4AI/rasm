@@ -915,8 +915,13 @@ export function formatReport(report, { cwd = process.cwd() } = {}) {
   const lines = [];
   // a figure that did not load has no id to show: its folder says which one it is
   lines.push(`rasm verify  ${report.figure || `${report.name ? report.name + ' ' : ''}(did not load)`}   ${report.result.toUpperCase()}   ${report.counts.pass} ok, ${report.counts.warn} warnings, ${report.counts.fail} failures${report.counts.skip ? `, ${report.counts.skip} skipped` : ''}   ${report.seconds}s`);
+  // One section per stage, in the order the stages run. (Some checks of the load stage are only known at the end
+  // of the run, after every reload; they belong with the others, not in a second section at the bottom.)
+  const order = ['lint', 'load', 'structure', 'frames', 'demo', 'audit', 'looks', 'interaction'];
+  const rank = (c) => { const i = order.indexOf(c.stage); return i < 0 ? order.length : i; };
+  const checks = report.checks.map((c, i) => [c, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]);
   let stage = '';
-  for (const c of report.checks) {
+  for (const c of checks) {
     if (c.stage !== stage) { stage = c.stage; lines.push(`\n[${stage}]`); }
     lines.push(`  ${mark[c.status]}  ${c.title}${c.status === 'fail' || c.status === 'warn' ? `   (${c.id})` : ''}`);
     if (c.status === 'fail' || c.status === 'warn' || c.status === 'skip') {

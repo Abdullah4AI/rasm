@@ -144,13 +144,13 @@ node skills/rasm/scripts/rasm.mjs video my-figure -o my-figure/demo.mp4 --size 1
 | --- | --- |
 | `rasm new <dir>` | يبدأ شكلًا من القالب |
 | `rasm verify <dir>` | يشغّل كل المراحل. الخيار `--all examples` يدقّق كل الأشكال في مجلد، و`--quick` يتخطى مرحلة التفاعل |
-| `rasm shot <dir> -o out.png` | صورة ثابتة واحدة، ومعها `--transparent` لخلفية شفافة |
+| `rasm shot <dir> -o out.png` | صورة ثابتة واحدة، ومعها `--transparent` لخلفية شفافة، و`--part lid` لتكبير جزء واحد، و`--azimuth` و`--elevation` و`--zoom` لزاوية نظر أخرى |
 | `rasm sheet <dir> -o sheet.png` | كل الأنماط في صورة واحدة |
 | `rasm video <dir> -o out.mp4` | العرض المكتوب فيديو بصيغة mp4 أو webm أو mov أو gif، أو سلسلة صور PNG |
-| `rasm serve <dir>` | خادم محلي للمشاهدة الحية |
+| `rasm serve <dir>` | خادم محلي للمشاهدة الحية: لشكل واحد، أو لمجلد صفحات مثل المعرض |
 | `rasm styles` و `rasm doctor` و `rasm version` | قائمة الأنماط، وفحص البيئة، ورقم الإصدار |
 
-رموز الخروج: 0 تمّ، و1 وجد التدقيق أخطاء، و2 تعذّر تشغيل الأداة. تفاصيل التصدير في
+رموز الخروج: 0 تمّ، و1 الخلل في الشكل (وجد التدقيق أخطاء، أو تعطّلت دالة `update()` أثناء رسم صورة)، و2 تعذّر تشغيل الأداة. تفاصيل التصدير في
 [`skills/rasm/references/export.md`](skills/rasm/references/export.md).
 
 ## كيف اختُبرت المهارة

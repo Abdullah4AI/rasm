@@ -175,14 +175,14 @@ the style, theme and accent switches: `node skills/rasm/scripts/rasm.mjs serve .
 | --- | --- |
 | `rasm new <dir>` | Start a figure from the template. `--engine ../rasm` shares one engine folder between figures. |
 | `rasm verify <dir>` | Run every stage. `--all examples` verifies every figure in a folder; `--quick` skips the interaction stage. |
-| `rasm shot <dir> -o out.png` | One still. `--t`, `--size`, `--dpr`, `--style`, `--theme`, `--accent`, `--transparent`. |
+| `rasm shot <dir> -o out.png` | One still. `--t`, `--size`, `--dpr`, `--style`, `--theme`, `--accent`, `--transparent`; `--part lid` for a close look at one part; `--azimuth`, `--elevation`, `--zoom` for another point of view. |
 | `rasm sheet <dir> -o sheet.png` | Every style in light and dark on one picture. |
 | `rasm video <dir> -o out.mp4` | The scripted demo as mp4, webm, mov or gif, or as a PNG sequence with `--frames`. |
-| `rasm serve <dir>` | A local web server for a live look. |
+| `rasm serve <dir>` | A local web server for a live look at a figure, or at a folder of pages such as the gallery. |
 | `rasm styles`, `rasm doctor`, `rasm version` | The style list, an environment check, the version. |
 
-Exit codes: 0 done, 1 `verify` found failures, 2 the tool could not run (bad arguments, no browser, no
-ffmpeg). Every error message says what to do next. Export is covered in detail in
+Exit codes: 0 done; 1 the figure is at fault (`verify` found failures, or its `update()` threw while a picture
+was being drawn); 2 the tool could not run (bad arguments, no browser, no ffmpeg). Every error message says what to do next. Export is covered in detail in
 [`skills/rasm/references/export.md`](skills/rasm/references/export.md).
 
 ## Put a figure on a page
