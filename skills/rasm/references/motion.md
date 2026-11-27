@@ -207,9 +207,10 @@ example does.
 ## Looking at it
 
 ```sh
-node skills/rasm/scripts/rasm.mjs shot FIGURE -o intro.png --t 0.6
-node skills/rasm/scripts/rasm.mjs shot FIGURE -o demo.png --t 3.1 --demo
+rasm shot <dir> -o intro.png --t 0.6
+rasm shot <dir> -o demo.png --t 3.1 --demo
 ```
 
+`rasm` stands for `node "<this skill folder>/scripts/rasm.mjs"`; SKILL.md shows how to make it a command in bash and zsh.
 `--t` freezes the clock at that second; `--demo` turns the scripted cursor on. Shoot several times across the intro
 and across each demo step and read the pictures: order, overlap, a part leaving the frame, the cursor missing the hero.

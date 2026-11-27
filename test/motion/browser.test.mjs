@@ -186,10 +186,12 @@ test('references: every page snippet runs and its assertions hold', { skip }, as
 test('references: the commands run', { skip }, async () => {
   const lines = commands.flatMap((b) => b.body.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
   await Promise.all(lines.map((line, i) => new Promise((done, fail) => {
-    const m = /^node (skills\/rasm\/scripts\/rasm\.mjs) (.*) -o (\S+\.png)(.*)$/.exec(line);
-    assert.ok(m, `this test only knows "node skills/rasm/scripts/rasm.mjs ... -o file.png ...", got: ${line}`);
+    // every reference writes commands the same way: `rasm <command> <dir> ...` (SKILL.md says what `rasm` stands for)
+    const m = /^rasm (.*) -o (\S+\.png)(.*)$/.exec(line);
+    assert.ok(m, `this test only knows "rasm <command> <dir> ... -o file.png ...", got: ${line}`);
+    assert.ok(m[1].includes('<dir>'), `the figure's folder is written <dir>: ${line}`);
     const out = join(site, `cmd-${i}.png`);
-    const args = [join(ROOT, m[1]), ...m[2].replace('FIGURE', site).split(/\s+/), '-o', out, ...m[4].trim().split(/\s+/).filter(Boolean)];
+    const args = [join(SKILL, 'scripts', 'rasm.mjs'), ...m[1].replace('<dir>', site).split(/\s+/), '-o', out, ...m[3].trim().split(/\s+/).filter(Boolean)];
     const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let text = '';
     child.stdout.on('data', (d) => { text += d; }); child.stderr.on('data', (d) => { text += d; });

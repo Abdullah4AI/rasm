@@ -1,6 +1,7 @@
 # Export: stills, contact sheets and video
 
-`rasm` below stands for `node <this skill>/scripts/rasm.mjs`. `<dir>` is the folder that holds `figure.js`.
+`rasm` below stands for `node "<this skill folder>/scripts/rasm.mjs"` (SKILL.md shows how to make it a command in
+bash and zsh). `<dir>` is the folder that holds `figure.js`.
 Every command here was run on `examples/retro-terminal`; the output lines are copied from those runs
 (macOS, Chrome, ffmpeg 9.0). `rasm help <command>` prints every option.
 

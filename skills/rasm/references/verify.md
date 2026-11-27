@@ -4,10 +4,12 @@
 it saw. It is the only way to know a figure works: an agent cannot see a canvas, and "it should render" is a guess.
 
 ```sh
-node <skill>/scripts/rasm.mjs verify <dir>            # every check, about 10 seconds
-node <skill>/scripts/rasm.mjs verify <dir> --quick    # skip the real-mouse stage while you iterate on shape
-node <skill>/scripts/rasm.mjs verify --all <folder>   # every figure under a folder
+rasm verify <dir>            # every check, about 10 seconds
+rasm verify <dir> --quick    # skip the real-mouse stage while you iterate on shape
+rasm verify --all <folder>   # every figure under a folder
 ```
+
+`rasm` stands for `node "<this skill folder>/scripts/rasm.mjs"`; SKILL.md shows how to make it a command in bash and zsh.
 
 Exit code 0: every check passed (warnings allowed). 1: at least one FAIL. 2: the tool could not run (no browser,
 bad arguments); that is not a verdict on the figure.
@@ -90,7 +92,7 @@ When you can start a helper with no knowledge of the request, the strongest chea
 naming test**: make a small plain still and ask only "what object is this?".
 
 ```sh
-node <skill>/scripts/rasm.mjs shot <dir> -o blind.png --size 480x360 --style ink --theme light --stage 0
+rasm shot <dir> -o blind.png --size 480x360 --style ink --theme light --stage 0
 ```
 
 If the answer is not your object (or a close synonym), the silhouette is not specific enough yet: add or enlarge

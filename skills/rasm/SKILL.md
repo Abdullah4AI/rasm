@@ -13,14 +13,21 @@ pictures and measurements, whether it works.
 Everything is in this folder. Nothing is downloaded. Needs Node 22+ and any Chrome, Chromium, Edge or Brave.
 
 ```sh
-RASM="node <this skill folder>/scripts/rasm.mjs"
-$RASM doctor                          # once: Node, browser, WebGL, ffmpeg
-$RASM new figures/desk-lamp           # figure.js + index.html + rasm/ (the engine, for hosting)
-$RASM verify figures/desk-lamp        # the judge. Read its report, then LOOK at the sheet it writes
-$RASM shot figures/desk-lamp -o lamp.png --style spot --theme dark
-$RASM video figures/desk-lamp -o lamp.mp4 --size 1080x1920
-$RASM help <command>                  # every option of one command
+# Make `rasm` a command in this shell (bash and zsh). Put the real path of this skill's folder in:
+rasm() { node "<this skill folder>/scripts/rasm.mjs" "$@"; }
+
+rasm doctor                          # once: Node, browser, WebGL, ffmpeg
+rasm new figures/desk-lamp           # figure.js + index.html + rasm/ (the engine, for hosting)
+rasm verify figures/desk-lamp        # the judge. Read its report, then LOOK at the sheet it writes
+rasm shot figures/desk-lamp -o lamp.png --style spot --theme dark
+rasm video figures/desk-lamp -o lamp.mp4 --size 1080x1920
+rasm help verify                     # every option of one command
 ```
+
+Everywhere in this skill `rasm <command>` means `node "<this skill folder>/scripts/rasm.mjs" <command>`. The function
+above lasts for one shell. If each of your commands starts a new shell (an agent's tool calls usually do), write that
+`node` command in full each time, or put the definition in front on the same line:
+`rasm() { node "<this skill folder>/scripts/rasm.mjs" "$@"; }; rasm verify figures/desk-lamp`.
 
 ## The loop
 
@@ -37,21 +44,21 @@ Work in this order. Do not skip the looking.
 2. **Plan sizes on paper.** A parts table: name, maker, size, position. z is up, the ground is z = 0, the front
    faces -y, the right side faces +x. Keep the whole object about 4 to 8 units wide. Stand parts on each other
    with `.on(other)`, never by guessing heights (also a child on its parent: `knob.on(lid); lid.add(knob);`).
-3. **Scaffold and write** `figure.js` (`$RASM new <dir>`). Read `references/api.md` and `references/shapes.md`
+3. **Scaffold and write** `figure.js` (`rasm new <dir>`). Read `references/api.md` and `references/shapes.md`
    once; open the other references when you need them.
-4. **Verify.** `$RASM verify <dir>` (add `--quick` while the shape is still changing). It runs the real figure in a
+4. **Verify.** `rasm verify <dir>` (add `--quick` while the shape is still changing). It runs the real figure in a
    real browser and exits 0 only if every check passes. Read every FAIL and WARN: each says what was measured,
    where, and how to fix it. `references/verify.md` explains every check.
 5. **Look.** Open the contact sheet it wrote (`<dir>/.rasm/verify/sheet.png`) with the Read tool. A passing report
    is necessary, not sufficient: only eyes can tell whether it looks like the object. Use the list in "What to look
-   for" below. For a closer look: `$RASM shot <dir> -o x.png --size 1400x1050 --dpr 2`.
+   for" below. For a closer look: `rasm shot <dir> -o x.png --size 1400x1050 --dpr 2`.
    **If you can start a helper that has not seen the request** (a subagent), run the blind test: make
-   `$RASM shot <dir> -o blind.png --size 480x360 --style ink --theme light --stage 0`, give the helper only that
+   `rasm shot <dir> -o blind.png --size 480x360 --style ink --theme light --stage 0`, give the helper only that
    picture and ask "What object is this? Answer in five words or fewer." If it does not name your object, the
    silhouette is not specific enough: fix that before anything else.
 6. **Fix and repeat** from step 4. If the same failure survives three rounds, stop and show the user the report
    and the sheet instead of guessing a fourth time.
-7. **Deliver.** Say what you made, show a picture (`$RASM shot`), and state plainly how it was verified:
+7. **Deliver.** Say what you made, show a picture (`rasm shot`), and state plainly how it was verified:
    "verify: pass, 39 checks", or which checks warned, or "not verified" with the reason. Never say it works
    without a passing full `verify` run on the final file. The stamp `rasm.verify.json` beside the figure records it.
 
@@ -162,9 +169,9 @@ The verifier measures; you judge. On every sheet ask:
 
 - **A page**: the figure's folder is ready to host: `index.html`, `figure.js` and `rasm/` (the engine). To put it
   in an existing page use `mount()`, the `<rasm-figure>` element or an iframe (`references/embedding.md`).
-- **A picture**: `$RASM shot <dir> -o out.png [--size 1600x1200 --dpr 2 --style bits --theme dark --transparent]`;
-  every style on one sheet: `$RASM sheet <dir> -o styles.png`.
-- **A video** of the scripted demo (needs ffmpeg): `$RASM video <dir> -o out.mp4 --size 1080x1920`. `--size` is
+- **A picture**: `rasm shot <dir> -o out.png [--size 1600x1200 --dpr 2 --style bits --theme dark --transparent]`;
+  every style on one sheet: `rasm sheet <dir> -o styles.png`.
+- **A video** of the scripted demo (needs ffmpeg): `rasm video <dir> -o out.mp4 --size 1080x1920`. `--size` is
   the output size in pixels (1080x1920 portrait, 1920x1080 landscape, 1080x1080 square); also `--fps`, `--loops`,
   `--hold`, `--format mp4|webm|mov|gif`, `--transparent`. The loop is seamless. Details in `references/export.md`.
 
