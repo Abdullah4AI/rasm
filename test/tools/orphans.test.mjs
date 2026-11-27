@@ -41,3 +41,28 @@ launch({ timeout: 4000 }).then(() => console.log('launched'), (e) => console.log
   assert.match(out, /refused: .*exited at once/, `the launch should be refused with the reason, got: ${out.trim()}`);
   assert.ok(exited, `the tool was still running ${((Date.now() - started) / 1000).toFixed(1)} s after its browser had gone: it is waiting for the helper`);
 });
+
+test('a browser that starts silent is started once more before the launch is given up', { skip }, async () => {
+  // The stand-in browser says nothing the first time it is started and announces a debugging address the second
+  // time (one nobody listens on, so the launch still ends in an error: a different one, which proves the retry).
+  const dir = mkdtempSync(join(tmpdir(), 'rasm-fake-browser-'));
+  const count = join(dir, 'starts');
+  const fake = join(dir, 'browser.sh');
+  writeFileSync(fake, `#!/bin/sh\necho x >> "${count}"\nif [ "$(wc -l < "${count}" | tr -d ' ')" = "1" ]; then exec sleep 30; fi\necho "DevTools listening on ws://127.0.0.1:9/devtools/browser/none" >&2\nexec sleep 30\n`);
+  chmodSync(fake, 0o755);
+  const script = `import { launch } from ${JSON.stringify(CDP)};
+launch({ timeout: 1500 }).then(() => console.log('launched'), (e) => console.log('refused: ' + e.message.split('\\n')[0]));`;
+  const tool = spawn(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, RASM_CHROME: fake }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  tool.stdout.on('data', (d) => { out += d; });
+  tool.stderr.on('data', (d) => { out += d; });
+  const exited = await new Promise((done) => {
+    const timer = setTimeout(() => { tool.kill('SIGKILL'); done(false); }, 20000);
+    tool.once('exit', () => { clearTimeout(timer); done(true); });
+  });
+  const starts = existsSync(count) ? readFileSync(count, 'utf8').trim().split('\n').length : 0;
+  rmSync(dir, { recursive: true, force: true });
+  assert.ok(exited, `the tool should have ended by itself. Output: ${out.trim()}`);
+  assert.equal(starts, 2, 'the silent browser was started a second time');
+  assert.match(out, /refused: Could not connect to the browser debugging port/, `the second start got further than the first, got: ${out.trim()}`);
+});

@@ -288,8 +288,9 @@ test('mouse: a press that wanders is still a click, a drag is not; the camera tu
     await p.mouse.release();
     assert.equal(await p.eval('A.pointer.down'), false, 'and ends where the button is released');
     assert.deepEqual(await p.eval('[B.orbit.az, B.orbit.el]'), [0, 0]);
-    // ease back: the idle clock is driven by hand, so nothing waits
-    await p.eval('(A.pause(), A.orbit.az = 0, A.orbit.el = 0, true)');
+    // ease back: the idle clock is driven by hand, so nothing waits. A touch normally starts a paused figure's
+    // clock again; here it may not, or the time this machine takes between two steps would count as idle time.
+    await p.eval('(A.pause(), A.play = () => A, A.orbit.az = 0, A.orbit.el = 0, true)');
     await p.mouse.move(x0, y0); await p.mouse.press(); await p.mouse.move(x0 + 60, y0, { steps: 3 }); await p.mouse.release();
     await p.eval('(A.pause(), true)');
     assert.ok(Math.abs(await p.eval('(A.tickOrbit(1.5), A.orbit.az)') + 19.2) < 1e-9, 'stays turned for 1.6 s');
@@ -320,7 +321,8 @@ test('wheel: a plain wheel scrolls the page, ctrl + wheel zooms the figure; a do
     for (let i = 0; i < 10; i++) await p.mouse.wheel(cx, cy, 400, { ctrl: true });
     await p.waitFor('window.wheels.length === 22');
     assert.equal(await p.eval('A.orbit.zoom'), 0.8);
-    await p.eval('(A.pause(), A.orbit.az = -16, A.orbit.el = 3, A.orbit.zoom = 1.4, true)');
+    // the glide home is driven by hand below: the double click may not start the figure's own clock (see the drag test)
+    await p.eval('(A.pause(), A.play = () => A, A.orbit.az = -16, A.orbit.el = 3, A.orbit.zoom = 1.4, true)');
     for (const n of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) {
       await p.send('Input.dispatchMouseEvent', { type, x: b[0] + 30, y: b[1] + 300, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: n });
     }
@@ -349,6 +351,7 @@ test('touch: a tap is hover + click, a vertical swipe scrolls the page, a sidewa
     assert.deepEqual([await s.target('A', 'hover:lid'), await p.eval('A.pointer.hover'), await s.target('A', 'clicks:lid')], [0, null, 1]);
     // a vertical swipe that starts on the hero
     await p.send('Input.synthesizeScrollGesture', { x: pt[0], y: pt[1], yDistance: -400, xDistance: 0, gestureSourceType: 'touch', speed: 2400 });
+    await p.waitFor('window.scrollY > 300', { what: 'the page to scroll under the swipe' });   // the scroll lands a frame or more after the gesture
     assert.ok(await p.eval('window.scrollY') > 300, 'the page scrolled');
     assert.ok(!(await s.heard()).some((x) => x.type === 'click'), 'a swipe is not a click');
     assert.deepEqual([await s.target('A', 'press:lid'), await s.target('A', 'hover:lid'), await p.eval('A.orbit.az'), await p.eval('A.orbit.el')], [0, 0, 0, 0], 'nothing pressed, hovered or turned');

@@ -111,11 +111,28 @@ async function removeProfileSoon(profile) {
     await new Promise((r) => setTimeout(r, 100));
   }
 }
-function reapAll() {
-  for (const b of live) {
-    try { b.proc.kill('SIGKILL'); } catch { /* already gone */ }
-    removeProfile(b.profile);
+/**
+ * End a browser and every helper process it started. The browser is started as the leader of a process group of
+ * its own (see launch), so one signal to the group reaches them all at the same instant: a helper that outlives the
+ * browser by a moment can otherwise write into the profile folder while it is being removed.
+ */
+function killHard(proc) {
+  try { if (platform() !== 'win32' && proc.pid) { process.kill(-proc.pid, 'SIGKILL'); return true; } } catch { /* the group is gone already, or was never made */ }
+  try { return proc.kill('SIGKILL'); } catch { return false; }
+}
+/** Wait without the event loop: for the last moments of a process, when nothing asynchronous runs any more. */
+function sleepSync(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* no shared memory here: go on without the pause */ } }
+/** Remove a profile folder now, with patience: processes that were killed a moment ago can still be letting go of it. */
+function removeProfileNow(profile) {
+  for (let i = 0; i < 30; i++) {
+    try { rmSync(profile, { recursive: true, force: true }); } catch { /* still held */ }
+    if (!existsSync(profile)) return;
+    sleepSync(50);
   }
+}
+function reapAll() {
+  for (const b of live) killHard(b.proc);
+  for (const b of live) removeProfileNow(b.profile);
   live.clear();
 }
 function onExit() { reapAll(); }
@@ -125,7 +142,7 @@ function onSignal(signal) {
   const waits = [...live].map((b) => new Promise((done) => {
     if (b.proc.exitCode !== null || b.proc.signalCode !== null) return done();
     b.proc.once('exit', done);
-    try { b.proc.kill('SIGKILL'); } catch { done(); }
+    if (!killHard(b.proc)) done();
   }));
   const finish = () => { reapAll(); unhook(); process.kill(process.pid, signal); };
   Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 2000))]).then(finish, finish);
@@ -170,7 +187,15 @@ export const liveBrowsers = () => live.size;
  * @param {{ headless?: boolean, args?: string[], timeout?: number, network?: boolean }} opts
  *   network: true lets the page reach other hosts (default false: only this machine answers)
  */
-export async function launch({ headless = true, args = [], timeout = 20000, network = false } = {}) {
+export async function launch(opts = {}) {
+  // Once in a few hundred starts on a busy machine a browser sits silent and never opens its debugging port.
+  // That says nothing about the figure, so such a start is thrown away and made once more before anyone hears of it.
+  try { return await launchOnce(opts); }
+  catch (e) { if (!e.silentStart) throw e; }
+  return launchOnce(opts);
+}
+
+async function launchOnce({ headless = true, args = [], timeout = 20000, network = false } = {}) {
   if (typeof WebSocket === 'undefined') {
     throw new CdpError(`Node ${process.version} has no built-in WebSocket. Use Node 22 or newer.`);
   }
@@ -181,7 +206,7 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
   const flags = [
     headless ? '--headless=new' : '',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-breakpad',
     '--disable-component-update', '--disable-default-apps', '--disable-background-networking',
     '--disable-features=Translate,MediaRouter,OptimizationHints', '--disable-blink-features=AutomationControlled',
     '--hide-scrollbars', '--mute-audio', '--force-color-profile=srgb', '--force-device-scale-factor=1',
@@ -204,7 +229,8 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
   let proc, logFd = null;
   try {
     logFd = openSync(logFile, 'w');
-    proc = spawn(path, flags, { stdio: ['ignore', 'ignore', logFd], windowsHide: true });
+    // detached: the browser leads a process group of its own, so that it and its helpers can be ended together
+    proc = spawn(path, flags, { stdio: ['ignore', 'ignore', logFd], windowsHide: true, detached: platform() !== 'win32' });
   } catch (e) { removeProfile(profile); throw new CdpError(`Could not start ${path}: ${e.message}`); }
   finally { if (logFd !== null) { try { closeSync(logFd); } catch { /* the browser has its own copy */ } } }
   const entry = { proc, profile };
@@ -228,7 +254,7 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
     let wait = null;
     const t = setTimeout(done, grace + 3000);
     proc.once('exit', () => { clearTimeout(t); clearTimeout(wait); done(); });
-    const hard = () => { try { proc.kill('SIGKILL'); } catch { clearTimeout(t); done(); } };
+    const hard = () => { if (!killHard(proc)) { clearTimeout(t); done(); } };
     if (grace > 0) wait = setTimeout(hard, grace); else hard();
   });
   const abort = async (message) => {
@@ -253,7 +279,9 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
       proc.once('error', (e) => settle(reject, new Error(`Could not start ${path}: ${e.message}`)));
     });
   } catch (e) {
-    throw await abort(`${e.message}${hint()}\nRun \`rasm doctor\`, or set RASM_CHROME to another Chromium-family browser.`);
+    const failure = await abort(`${e.message}${hint()}\nRun \`rasm doctor\`, or set RASM_CHROME to another Chromium-family browser.`);
+    failure.silentStart = /did not open its debugging port/.test(e.message);
+    throw failure;
   }
 
   try {
