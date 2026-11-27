@@ -25,7 +25,9 @@ void main() {
   vO = position;
   vON = normal;
   vN = normalize(mat3(transpose(inverse(modelMatrix))) * normal);
-  gl_Position = projectionMatrix * viewMatrix * w;
+  // modelViewMatrix, like the lines and the depth pass use: world-space maths in 32-bit floats would let the
+  // faces drift from their outlines when a figure sits far from the origin
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
 

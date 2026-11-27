@@ -44,7 +44,13 @@ float seam(vec2 p, vec2 d) {
   // where each surface would be at the boundary between the two pixels, if it carried on straight
   float gap = abs((da + 0.5 * sa) - (db - 0.5 * sb));
   float tol = 0.9 * uStep + 0.4 * (abs(sa) + abs(sb));
-  return gap < tol ? min(a.b, b.b) : 0.0;
+  if (gap >= tol) return 0.0;
+  // A junction is a change of slope. Two parts lying in ONE plane (boxes joined into an L, a disc flush with a
+  // top) have none: there the visible part only flips in patches, and drawing that would be speckle.
+  vec2 e = d.yx;
+  float ta = depthAt(p + e) - depthAt(p - e), tb = depthAt(p + d + e) - depthAt(p + d - e);
+  if (abs(sa - sb) + 0.5 * abs(ta - tb) < 0.05 * uStep) return 0.0;
+  return min(a.b, b.b);
 }
 
 void main() {
@@ -138,13 +144,11 @@ export class SeamPass {
     };
   }
 
-  /**
-   * @param gl      THREE.WebGLRenderer
-   * @param scene   the figure's scene; `fillLayer` selects the occluding fills
-   * @param into    the render target the seam lines are drawn into (already holding the fills)
-   * @param look    { color:[r,g,b], alpha, width (css px), dpr, viewH (world units), cssH }
-   */
-  render(gl, scene, camera, fillLayer, into, look) {
+  /** The depth of the scene with no push-back, as a texture (also what stage guides are hidden by). */
+  get depthTexture() { return this.target.depthTexture; }
+
+  /** Pass 1: which part is visible at each pixel, and how deep. Always run; other passes read its depth. */
+  renderIds(gl, scene, camera, fillLayer) {
     camera.layers.set(fillLayer);
     scene.overrideMaterial = this.idMaterial;
     gl.setRenderTarget(this.target);
@@ -152,7 +156,13 @@ export class SeamPass {
     gl.clear(true, true, false);
     gl.render(scene, camera);
     scene.overrideMaterial = null;
+  }
 
+  /**
+   * Passes 2 and 3: find the seams and draw them into `into` (which already holds the fills).
+   * @param look    { color:[r,g,b], alpha, width (css px), dpr, viewH (world units), cssH }
+   */
+  draw(gl, camera, into, look) {
     // 2. the mask: which pixels lie on a seam
     const u = this.material.uniforms;
     // one device pixel sideways is viewH / (cssH * dpr) world units; in depth-buffer units divide by the depth range

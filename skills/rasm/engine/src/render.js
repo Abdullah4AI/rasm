@@ -175,11 +175,23 @@ export class Pipeline {
 
   /** CSS size and device pixel ratio. Returns true when anything changed. */
   setSize(cssW, cssH, dpr) {
-    const w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
-    if (w === this.width && h === this.height && dpr === this.dpr) return false;
-    this.width = w; this.height = h; this.dpr = dpr; this.cssW = cssW; this.cssH = cssH;
+    let w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
+    if (w === this.askedW && h === this.askedH && dpr === this.askedDpr) return false;
+    this.askedW = w; this.askedH = h; this.askedDpr = dpr;
     this.gl.setPixelRatio(1);
     this.gl.setSize(w, h, false);
+    // A browser caps the size of a drawing buffer (about 33 megapixels in Chrome). Past the cap it hands back a
+    // smaller buffer without a word; keeping our targets at the asked size would show a magnified corner of the
+    // picture. So draw at the size we were really given and say so.
+    const ctx = this.gl.getContext();
+    this.limited = null;
+    if (ctx.drawingBufferWidth < w || ctx.drawingBufferHeight < h) {
+      this.limited = { asked: [w, h], got: [ctx.drawingBufferWidth, ctx.drawingBufferHeight] };
+      dpr *= Math.min(ctx.drawingBufferWidth / w, ctx.drawingBufferHeight / h);
+      w = ctx.drawingBufferWidth; h = ctx.drawingBufferHeight;
+      this.gl.setSize(w, h, false);
+    }
+    this.width = w; this.height = h; this.dpr = dpr; this.cssW = cssW; this.cssH = cssH;
     this.depthRT.setSize(w, h);
     this.sceneRT.setSize(w, h);
     this.seams.setSize(w, h);
@@ -220,9 +232,11 @@ export class Pipeline {
     gl.render(scene, camera);
 
     // 2b. seam lines where parts meet or pass through each other (under the real lines, so those win)
+    this.seams.renderIds(gl, scene, camera, LAYER.fill);
     if (this.seamLook && this.seamLook.alpha > 0) {
-      this.seams.render(gl, scene, camera, LAYER.fill, this.sceneRT, { ...this.seamLook, dpr: this.dpr, cssH: this.cssH });
+      this.seams.draw(gl, camera, this.sceneRT, { ...this.seamLook, dpr: this.dpr, cssH: this.cssH });
     }
+    gl.setRenderTarget(this.sceneRT);
 
     // 3. lines
     camera.layers.set(LAYER.line);

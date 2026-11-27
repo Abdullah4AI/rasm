@@ -1,7 +1,7 @@
 // A Figure: one definition mounted in one element. It owns the scene, the camera, the clock, the look and the
 // inspection API that the verifier reads. See ../rasm.js for the public entry and references/api.md for the guide.
 
-import { Scene, OrthographicCamera, Vector3, Raycaster, Vector2, MathUtils } from '../three.js';
+import { Scene, OrthographicCamera, Vector3, Raycaster, Vector2, MathUtils, Matrix4 } from '../three.js';
 import { Pipeline, LAYER } from './render.js';
 import { sharedLineUniforms, TONE } from './lines.js';
 import { sharedFillUniforms } from './fills.js';
@@ -13,7 +13,7 @@ import * as S2 from './shapes.js';
 
 export const VERSION = '0.1.0';
 
-const VIEWS = { iso: [-45, 35.264], dimetric: [-45, 30], low: [-45, 20], high: [-45, 50], front: [-90, 0], side: [0, 0], top: [-90, 89.9] };
+const VIEWS = { iso: [-45, 35.264], dimetric: [-45, 30], low: [-45, 20], high: [-45, 50], front: [-90, 0], side: [0, 0], top: [-90, 90] };
 const INTROS = ['assemble', 'trace', 'wipe', 'pop', 'fade', 'rise', 'none'];
 const DEF_KEYS = ['id', 'title', 'style', 'accent', 'theme', 'camera', 'stage', 'intro', 'duration', 'build', 'states', 'on', 'update', 'demo', 'cursor', 'fit', 'aspect', 'seed', 'hero'];
 
@@ -93,6 +93,7 @@ export class Figure {
     this.lineUniforms = sharedLineUniforms();
     this.fillUniforms = sharedFillUniforms();
     this.lineUniforms.uDepth.value = this.pipe.depthRT.depthTexture;
+    this.lineUniforms.uDepthExact.value = this.pipe.seams.depthTexture;
     this.allParts = []; this.named = new Map(); this.heroes = new Map();
     this.root = null;
     this.root = new Part(this, null);
@@ -128,7 +129,10 @@ export class Figure {
     this.mq?.addEventListener?.('change', this.onScheme);
     this.applyLook();
     this.resize();
-    this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (this.resize()) this.render(); }) : null;
+    // frame(), not render(): the camera and the line scale depend on the size, and a paused figure has no clock to redo them
+    this.ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { if (this.resize()) this.frame(this.t); }) : null;
+    this.onContextRestored = () => this.frame(this.t);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     this.ro?.observe(container);
 
     // ---- clock
@@ -236,6 +240,7 @@ export class Figure {
       for (let v = -half; v <= half + 1e-9; v += step) { lines.push([[v, -half, 0], [v, half, 0]], [[-half, v, 0], [half, v, 0]]); }
       const g = this.kit.strokes(lines, { tone: 'guide' }).at(Math.round(cx / step) * step, Math.round(cy / step) * step, z0).fade(half * 1.02);
       g.isGuide = true; g.introRec = { type: 'fade', delay: 0, dur: 0.6 };
+      g.lines.renderOrder = g.echo.renderOrder = -2;   // under every line of the object, whatever their depth order
       this.stage.grid = g;
     }
     if (st.footprint) {
@@ -243,6 +248,7 @@ export class Figure {
       const w = size[0] + 2 * m, h = size[1] + 2 * m;
       const f = this.kit.outline(S2.rrect(w, h, Math.min(w, h) * 0.12, 10), { tone: 'detail' }).at(cx, cy, z0).dash(6, 5);
       f.isGuide = true; f.isFootprint = true; f.introRec = { type: 'trace', delay: 0.05, dur: 0.9 };
+      f.lines.renderOrder = f.echo.renderOrder = -1;
       this.stage.footprint = f;
     }
     // When the stage enters. With a moving intro the ground is there first and the parts land on it. With a drawn
@@ -294,12 +300,16 @@ export class Figure {
 
   // ------------------------------------------------------------------ camera
 
+  /** The camera's elevation in use, in degrees: the figure's own angle plus any turn of the hand, kept within 0..90. */
+  get elevation() { return clamp(this.baseEl + this.orbit.el, 0, 90); }
+
   cameraBasis() {
     const az = MathUtils.degToRad(this.baseAz + this.orbit.az);
-    const el = MathUtils.degToRad(clamp(this.baseEl + this.orbit.el, 3, 89.9));
+    const el = MathUtils.degToRad(this.elevation);
     const dir = new Vector3(Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)); // from target to camera
-    const right = new Vector3().crossVectors(new Vector3(0, 0, 1), dir).normalize();
-    const up = new Vector3().crossVectors(dir, right).normalize();
+    // right and up in closed form, so a true elevation (0 degrees) and a true plan (90) are as valid as any angle
+    const right = new Vector3(-Math.sin(az), Math.cos(az), 0);
+    const up = new Vector3(-Math.sin(el) * Math.cos(az), -Math.sin(el) * Math.sin(az), Math.cos(el));
     return { dir, right, up };
   }
 
@@ -355,11 +365,15 @@ export class Figure {
     const mid = new Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
     const target = new Vector3().addScaledVector(B.right, e.cx).addScaledVector(B.up, e.cy).addScaledVector(B.dir, mid.dot(B.dir));
     cam.position.copy(target).addScaledVector(B.dir, radius);
-    cam.lookAt(target);
+    cam.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(B.right, B.up, B.dir));   // not lookAt: that has no answer straight down
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld(true);
     this.viewH = h;
     this.lineUniforms.uPxPerUnit.value = this.pipe.cssH / h;
+    // a line is hidden when it lies more than half a device pixel (measured as depth) behind what covers it
+    this.lineUniforms.uDepthBias.value = (0.5 * h) / (this.pipe.cssH * this.pipe.dpr) / (cam.far - cam.near);
+    // seen from eye level the floor grid and the footprint are edge-on stripes: let them go below about 10 degrees
+    this.lineUniforms.uGuideFade.value = clamp((this.elevation - 2) / 8);
     // seam lines take the crease tone of the current look
     const L = this.lineUniforms, c = L.uColors.value[1];
     this.pipe.seamLook = this.def.stage?.seams === false ? null : { color: [c.x, c.y, c.z], alpha: L.uAlphas.value[1], width: L.uWidths.value[1], viewH: h };
@@ -481,8 +495,12 @@ export class Figure {
     const changed = this.pipe.setSize(w, h, dpr);
     if (!changed) return false;
     this.lineUniforms.uRes.value.set(this.pipe.width, this.pipe.height);
-    this.lineUniforms.uDpr.value = dpr;
-    this.fillUniforms.uDpr.value = dpr;
+    this.lineUniforms.uDpr.value = this.pipe.dpr;
+    this.fillUniforms.uDpr.value = this.pipe.dpr;
+    if (this.pipe.limited) {
+      const { asked, got } = this.pipe.limited;
+      this.warn(`the browser limits a drawing to ${got[0]} x ${got[1]} px; ${asked[0]} x ${asked[1]} was asked for, so the figure is drawn at device pixel ratio ${Math.floor(this.pipe.dpr * 100) / 100} and scaled up. Ask for a smaller size or ratio.`);
+    }
     this.fitTarget = null;
     return true;
   }
@@ -958,7 +976,7 @@ export class Figure {
       style: this.look.name, theme: this.look.theme, accent: toHex(this.look.accent), plate: toHex(this.look.plate),
       t: round(this.t, 4), duration: round(this.duration, 3), introEnd: round(this.introEnd, 3), reduced: this.reduced, demo: this.demoOn, playing: this.playing,
       size: { width: cssW, height: cssH, dpr: this.pipe.dpr },
-      camera: { azimuth: round(this.baseAz + this.orbit.az), elevation: round(this.baseEl + this.orbit.el), zoom: round(this.baseZoom * this.orbit.zoom, 3) },
+      camera: { azimuth: round(this.baseAz + this.orbit.az), elevation: round(this.elevation), zoom: round(this.baseZoom * this.orbit.zoom, 3) },
       parts, heroes, states,
       frame: box ? {
         box, margin: { left: round(box[0]), top: round(box[1]), right: round(cssW - box[2]), bottom: round(cssH - box[3]) },
@@ -979,6 +997,7 @@ export class Figure {
     this.detach?.();
     this.unwatch?.();
     this.ro?.disconnect();
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.mq?.removeEventListener?.('change', this.onScheme);
     const reg = registry();
     reg.figures = reg.figures.filter((f) => f !== this);

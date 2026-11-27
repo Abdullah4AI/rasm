@@ -405,8 +405,12 @@ export function createKit(fig) {
      * 'xz' (upright, facing the front, -y) or 'yz' (upright, facing right, +x). Wins against the face it lies on.
      */
     face(shape, opts = {}) {
-      const geo = S3.extrude(shape, 1e-4, { rim: false });
       const plane = opts.plane || 'xy';
+      if (!['xy', 'xz', 'yz'].includes(plane)) throw new Error(`rasm: face() plane must be 'xy' (lying flat, facing up), 'xz' (upright, facing the front) or 'yz' (upright, facing right), got ${JSON.stringify(plane)}.`);
+      // A face is a very thin slab. Its thickness follows its size: a fixed thickness is welded shut on a large
+      // face (stray lines across it) and shows as a double outline on a tiny one.
+      const b = shape.bounds();
+      const geo = S3.extrude(shape, 1e-4 * Math.max(Math.hypot(b.w, b.h), 1e-9), { rim: false });
       const mapped = plane === 'xy' ? geo : S3.mapGeo(geo, plane === 'xz' ? (x, y, z) => [x, -z, y] : (x, y, z) => [z, x, y]);
       return solid(mapped, { ...opts, decal: true });
     },

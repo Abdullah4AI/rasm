@@ -46,6 +46,7 @@ varying vec2 vPB;
 varying vec2 vZ;
 varying vec4 vArc;
 varying float vTone;
+varying float vKind;
 varying vec3 vWA;
 varying vec3 vWB;
 varying vec3 vQA;             // sketch: noise-space position of each end
@@ -78,7 +79,13 @@ void main() {
     vec2 n0 = vec2(-d0.y, d0.x);
     float s0 = dot(q0 - pA, n0);
     float s1 = dot(q1 - pA, n0);
-    bool contour = s0 * s1 > 0.0;
+    // A face seen exactly edge-on has its far vertex ON the edge, so the side test above is rounding noise and
+    // the outline of a 12-sided cylinder would come and go. Such a face counts as turned away: read it off the
+    // face normals (z in view space is 0 when the face is edge-on to an orthographic camera).
+    vec3 fn0 = normalize(normalMatrix * cross(aB - aA, aC0 - aA));
+    vec3 fn1 = normalize(normalMatrix * cross(aB - aA, aC1 - aA));
+    bool on0 = abs(fn0.z) < 2e-4, on1 = abs(fn1.z) < 2e-4;
+    bool contour = (on0 != on1) || (!on0 && !on1 && s0 * s1 > 0.0);
     if (kind > 0.5 && !contour) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     tone = contour ? ${TONE.contour}.0 : ${TONE.crease}.0;
   }
@@ -126,6 +133,7 @@ void main() {
   vZ = vec2(nA.z, nB.z);
   vArc = aArc;
   vTone = tone;
+  vKind = kind;
   vWA = (modelMatrix * vec4(aA, 1.0)).xyz;
   vWB = (modelMatrix * vec4(aB, 1.0)).xyz;
   gl_Position = vec4(p / uRes * 2.0 - 1.0, 0.0, 1.0);
@@ -138,6 +146,8 @@ uniform vec2 uRes;
 uniform float uDpr;
 uniform sampler2D uDepth;
 uniform float uDepthBias;
+uniform sampler2D uDepthExact;          // the scene depth with no push-back (from the seam pass), for stage guides
+uniform float uGuideFade;               // stage guides fade out as the camera drops to eye level
 uniform float uOccluded;                // 0 = lines ignore the depth pass (overlays), 1 = hidden where covered, 2 = also never drawn as hidden lines
 uniform vec3 uColors[${TONE_COUNT}];
 uniform float uAlphas[${TONE_COUNT}];
@@ -164,6 +174,7 @@ varying vec2 vPB;
 varying vec2 vZ;
 varying vec4 vArc;
 varying float vTone;
+varying float vKind;
 varying vec3 vWA;
 varying vec3 vWB;
 varying vec3 vQA;
@@ -203,18 +214,35 @@ void main() {
     // be cut wherever the neighbouring texel belongs to a nearer facet of its own surface.
     vec2 uv = c / uRes;
     vec2 tap = max(1.0, 0.75 * uDpr) / uRes;
-    float scene = texture2D(uDepth, uv).x;
-    scene = max(scene, texture2D(uDepth, uv + vec2(tap.x, 0.0)).x);
-    scene = max(scene, texture2D(uDepth, uv - vec2(tap.x, 0.0)).x);
-    scene = max(scene, texture2D(uDepth, uv + vec2(0.0, tap.y)).x);
-    scene = max(scene, texture2D(uDepth, uv - vec2(0.0, tap.y)).x);
-    if (z > scene + uDepthBias) {
+    float scene, bias = uDepthBias;
+    if (uOccluded > 1.5) {
+      // Stage guides (the floor grid, the footprint) are held to a stricter rule: any part in front hides them,
+      // however thin. They are tested against the exact depth of the scene, nearest of the five taps, no tolerance.
+      scene = texture2D(uDepthExact, uv).x;
+      scene = min(scene, texture2D(uDepthExact, uv + vec2(tap.x, 0.0)).x);
+      scene = min(scene, texture2D(uDepthExact, uv - vec2(tap.x, 0.0)).x);
+      scene = min(scene, texture2D(uDepthExact, uv + vec2(0.0, tap.y)).x);
+      scene = min(scene, texture2D(uDepthExact, uv - vec2(0.0, tap.y)).x);
+      bias = 0.0;
+      alpha *= uGuideFade;
+    } else {
+      scene = texture2D(uDepth, uv).x;
+      scene = max(scene, texture2D(uDepth, uv + vec2(tap.x, 0.0)).x);
+      scene = max(scene, texture2D(uDepth, uv - vec2(tap.x, 0.0)).x);
+      scene = max(scene, texture2D(uDepth, uv + vec2(0.0, tap.y)).x);
+      scene = max(scene, texture2D(uDepth, uv - vec2(0.0, tap.y)).x);
+    }
+    if (z > scene + bias) {
       if (uHidden.x <= 0.0 || uOccluded > 1.5) discard;
       col = uHiddenColor;
       alpha *= uHidden.x;
       if (uHidden.y > 0.0) {
         float period = (uHidden.y + uHidden.z);
-        float m = mod(arc * uPxPerUnit, period);
+        // a contour of a round part is made of many short mesh edges, each with its own arc length: take the dash
+        // phase from the screen instead, so a hidden outline is dashed as evenly as a hidden straight edge
+        vec2 run = vPB - vPA;
+        float along = vKind > 0.5 && vKind < 1.5 ? dot(c, run / max(length(run), 1e-4)) / max(uDpr, 1.0) : arc * uPxPerUnit;
+        float m = mod(along, period);
         alpha *= 1.0 - smoothstep(uHidden.y - 0.5, uHidden.y + 0.5, m);
       }
     }
@@ -276,7 +304,9 @@ export function sharedLineUniforms() {
     uRes: { value: new Vector2(1, 1) },
     uDpr: { value: 1 },
     uDepth: { value: null },
-    uDepthBias: { value: 0.00015 },
+    uDepthBias: { value: 0.00015 },   // set each frame to half a device pixel of depth (figure.js placeCamera)
+    uDepthExact: { value: null },
+    uGuideFade: { value: 1 },
     uWidths: { value: new Array(TONE_COUNT).fill(1.25) },
     uColors: { value: Array.from({ length: TONE_COUNT }, () => new Vector3(1, 1, 1)) },
     uAlphas: { value: new Array(TONE_COUNT).fill(1) },
