@@ -1,0 +1,17 @@
+{
+  "figure": "rocket-launch",
+  "source": "sha256:9eb648adadc70e76452aab9e602e037704a2a04a34c33fc88a799bb694e225b5",
+  "verifier": "0.2.0",
+  "engine": "0.1.0",
+  "when": "2026-11-27T22:17:39.451Z",
+  "result": "pass",
+  "counts": {
+    "pass": 39,
+    "warn": 0,
+    "fail": 0,
+    "skip": 0
+  },
+  "failed": [],
+  "warned": [],
+  "skipped": []
+}

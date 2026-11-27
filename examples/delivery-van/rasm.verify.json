@@ -1,0 +1,21 @@
+{
+  "figure": "delivery-van",
+  "source": "sha256:26254d8ce2333d4f8815a98e0038c8c593b40fdcd9e0fbf8f206bd1b3cbe867d",
+  "verifier": "0.2.0",
+  "engine": "0.1.0",
+  "when": "2026-11-27T22:17:07.994Z",
+  "result": "pass",
+  "counts": {
+    "pass": 25,
+    "warn": 0,
+    "fail": 0,
+    "skip": 3
+  },
+  "failed": [],
+  "warned": [],
+  "skipped": [
+    "frames.accent",
+    "demo.present",
+    "interaction.hover"
+  ]
+}

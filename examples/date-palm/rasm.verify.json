@@ -1,0 +1,17 @@
+{
+  "figure": "date-palm",
+  "source": "sha256:7b06fd348d66feee0f6bcd4ddb8ee05a7e115cc5dee5b9aa4cd9a49e3806075b",
+  "verifier": "0.2.0",
+  "engine": "0.1.0",
+  "when": "2026-11-27T22:16:23.635Z",
+  "result": "pass",
+  "counts": {
+    "pass": 39,
+    "warn": 0,
+    "fail": 0,
+    "skip": 0
+  },
+  "failed": [],
+  "warned": [],
+  "skipped": []
+}

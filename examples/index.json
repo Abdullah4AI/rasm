@@ -1,3 +1,9 @@
 [
-  { "id": "retro-terminal", "name": "Retro terminal" }
+  { "id": "retro-terminal", "name": "Retro terminal" },
+  { "id": "dallah", "name": "Arabic coffee pot" },
+  { "id": "excavator", "name": "Excavator" },
+  { "id": "rocket-launch", "name": "Rocket on the pad" },
+  { "id": "bicycle", "name": "Bicycle" },
+  { "id": "delivery-van", "name": "Delivery van" },
+  { "id": "date-palm", "name": "Date palm" }
 ]
