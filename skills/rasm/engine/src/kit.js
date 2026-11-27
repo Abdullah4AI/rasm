@@ -321,12 +321,29 @@ export function createKit(fig) {
     if (axis === 'x') return S3.mapGeo(geo, (x, y, z) => [z, x, y]);
     throw new Error(`rasm: axis must be 'x', 'y' or 'z', got "${axis}".`);
   };
+  // axis 'x' or 'y' lays a solid that was built standing up on its side, centred on its origin along that axis
+  const lay = (geo, axis) => {
+    if (!axis || axis === 'z') return geo;
+    const b = S3.geoBounds(geo), mid = (b.min[2] + b.max[2]) / 2;
+    return axisMap(S3.mapGeo(geo, (x, y, z) => [x, y, z - mid]), axis);
+  };
 
   const k = {
     // ---- 2D shapes
     rect: S2.rect, rrect: S2.rrect, circle: S2.circle, ellipse: S2.ellipse, ngon: S2.ngon, star: S2.star, pill: S2.pill,
     ring: S2.ring, sector: S2.sector, gear: S2.gear, poly: S2.poly, path: S2.path,
+    /** A smooth closed outline through points. */
+    spline: S2.spline,
+    /** Every separate outline of SVG path data as its own shape (path() keeps only the largest). */
+    paths: S2.paths,
     shape: (outer, holes) => new S2.Shape2(outer, holes),
+
+    // ---- 3D paths: plain lists of [x, y, z] for tube, sweep, stroke
+    arc: S3.arc, helix: S3.helix, bezier: S3.bezier, polyline: S3.polyline, hang: S3.hang,
+    /** The outline of a 2D shape as a closed loop of 3D points. opts: { plane, at, hole }. */
+    loop: S3.loopPath,
+    /** A smooth curve through 3D points. opts: { closed, steps }. */
+    smooth: S3.smoothPath,
 
     // ---- solids (stand on z = 0, centred in x and y)
     /**
@@ -335,30 +352,35 @@ export function createKit(fig) {
      * axis 'x' reads it as a right-side view and gives it width. For 'x' and 'y' the part's origin is the shape's
      * origin at mid-depth, `round` rounds the edge that faces the viewer (front or right), and `.sit()` grounds it.
      */
-    prism(shape, height, opts = {}) {
-      let geo = S3.extrude(shape, height, opts);
-      if (opts.axis === 'y' || opts.axis === 'x') {
-        geo = S3.mapGeo(geo, (x, y, z) => [x, y, z - height / 2]);
-        geo = axisMap(geo, opts.axis);
-      }
-      return solid(geo, opts);
-    },
+    prism(shape, height, opts = {}) { return solid(lay(S3.extrude(shape, height, opts), opts.axis), opts); },
     /** Box w (x) by d (y) by h (z). opts: { r: corner radius in plan, round: top edge fillet, roundBottom }. */
     box(w, d, h, opts = {}) { return solid(S3.extrude(opts.r ? S2.rrect(w, d, opts.r) : S2.rect(w, d), h, opts), opts); },
-    cylinder(r, h, opts = {}) { return solid(S3.extrude(S2.circle(r, opts.seg ?? 48), h, opts), opts); },
-    cone(r, h, opts = {}) { return solid(S3.cone(r, h, opts), opts); },
-    pyramid(sides, r, h, opts = {}) { return solid(S3.cone(r, h, { ...opts, sides }), opts); },
+    /** Box with every edge and corner rounded with radius r. opts: { seg, rims: 'all' | 'top' | false }. */
+    rbox(w, d, h, r, opts = {}) { return solid(S3.rbox(w, d, h, r, opts), opts); },
+    // The round solids take axis: 'x' or 'y' to lie on their side, centred on their origin (like prism).
+    cylinder(r, h, opts = {}) { return solid(lay(S3.extrude(S2.circle(r, opts.seg ?? 48), h, { ...opts, seg: opts.roundSeg }), opts.axis), opts); },
+    cone(r, h, opts = {}) { return solid(lay(S3.cone(r, h, opts), opts.axis), opts); },
+    pyramid(sides, r, h, opts = {}) { return solid(lay(S3.cone(r, h, { ...opts, sides }), opts.axis), opts); },
     sphere(r, opts = {}) { return solid(S3.sphere(r, opts.seg ?? 48), opts); },
-    dome(r, opts = {}) { return solid(S3.dome(r, opts.seg ?? 48), opts); },
-    capsule(r, h, opts = {}) { return solid(S3.capsule(r, h, opts.seg ?? 40), opts); },
-    torus(R, r, opts = {}) { return solid(S3.torus(R, r, opts), opts); },
+    dome(r, opts = {}) { return solid(lay(S3.dome(r, opts.seg ?? 48), opts.axis), opts); },
+    capsule(r, h, opts = {}) { return solid(lay(S3.capsule(r, h, opts.seg ?? 40), opts.axis), opts); },
+    torus(R, r, opts = {}) { return solid(lay(S3.torus(R, r, opts), opts.axis), opts); },
     wedge(w, d, h, opts = {}) { return solid(S3.wedge(w, d, h), opts); },
-    /** Revolve [[radius, z], ...] around the vertical axis. opts: { seg, cap, closed }. */
-    lathe(profile, opts = {}) { return solid(S3.lathe(profile, opts), opts); },
-    /** Round tube through 3D points (absolute coordinates). opts: { seg, closed, smooth, steps }. */
+    /** Revolve [[radius, z], ...] around the vertical axis. opts: { seg, cap, closed, angle, axis }. */
+    lathe(profile, opts = {}) { return solid(lay(S3.lathe(profile, opts), opts.axis), opts); },
+    /** Blend through cross-sections [{ shape, z, scale, rotate, at }, ...]. opts: { smooth, steps, cap, axis }. */
+    loft(sections, opts = {}) { return solid(lay(S3.loft(sections, opts), opts.axis), opts); },
+    /** Round tube through 3D points (absolute coordinates). opts: { seg, closed, smooth, steps, scale, twist }. */
     tube(points, r, opts = {}) { return solid(S3.tube(points, r, opts), opts); },
-    /** Sweep any 2D shape along 3D points. */
+    /** Sweep any 2D shape along 3D points; the shape's y axis points up. opts as tube, plus up. */
     sweep(shape, points, opts = {}) { return solid(S3.sweep(shape, points, opts), opts); },
+    /** A surface from fn(u, v) => [x, y, z], u and v from 0 to 1. opts: { closedU, closedV, thickness, base, flip }. */
+    surface(fn, nu, nv, opts) { const o = [nu, nv, opts].find((v) => v && typeof v === 'object') || {}; return solid(S3.surface(fn, nu, nv, opts), o); },
+    // Faceted solids draw every edge between two faces that meet at more than 8 degrees (crease: 8), not 32.
+    /** Any polyhedron: corner points and faces as lists of corner numbers (any number of corners per face). */
+    polyhedron(vertices, faces, opts = {}) { return solid(S3.polyhedron(vertices, faces), { crease: 8, ...opts }); },
+    /** The convex solid round a set of points [[x, y, z], ...]: gems, rocks, dice. The faces are worked out for you. */
+    hull(points, opts = {}) { return solid(S3.hull(points), { crease: 8, ...opts }); },
     /** Any triangle mesh: a THREE.BufferGeometry, or { positions, indices }. opts: { crease } in degrees. */
     mesh(geometry, opts = {}) { return solid(S3.fromGeometry(geometry), opts); },
     /** Several geos or parts' raw geometry fused into one part (no boolean; faces are simply combined). */
