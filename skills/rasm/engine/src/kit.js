@@ -759,7 +759,8 @@ export function createKit(fig) {
      * A flat filled shape with an outline, lying in a plane: 'xy' (on the ground, facing up),
      * 'xz' (upright, facing the front, -y) or 'yz' (upright, facing right, +x). Wins against the face it lies on.
      */
-    face(shape, opts = {}) {
+    face(shape, opts) {
+      [opts] = check(opts, 'face', ['plane']);
       const plane = opts.plane || 'xy';
       if (!['xy', 'xz', 'yz'].includes(plane)) throw new Error(`rasm: face() plane must be 'xy' (lying flat, facing up), 'xz' (upright, facing the front) or 'yz' (upright, facing right), got ${JSON.stringify(plane)}.`);
       // A face is a very thin slab. Its thickness follows its size: a fixed thickness is welded shut on a large

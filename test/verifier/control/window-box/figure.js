@@ -35,7 +35,7 @@ export default {
       const flower = k.group().at(x, -0.85, 0);
       flower.add(
         k.tube([[0, 0, 0], [0.04, 0, 0.3], [0, 0, 0.6]], 0.025, { seg: 8, steps: 4 }),
-        k.ringOf(5, (j, deg) => k.sphere(0.08, { seg: 12 }).at(0.12 * Math.cos((deg * Math.PI) / 180), 0, 0.6 + 0.12 * Math.sin((deg * Math.PI) / 180))),
+        k.group(...[0, 1, 2, 3, 4].map((j) => { const a = (j / 5) * 2 * Math.PI; return k.sphere(0.08, { seg: 12 }).at(0.12 * Math.cos(a), 0, 0.6 + 0.12 * Math.sin(a)); })),
         k.sphere(0.07, { seg: 12 }).at(0, 0, 0.53).name(`flower-${i + 1}`),
       );
       return flower;

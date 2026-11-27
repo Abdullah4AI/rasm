@@ -197,6 +197,27 @@ k.stroke(k.bezier([[0, 0, 0], [1, 0, 2], [3, 0, 2], [4, 0, 0]]));
 k.stroke(k.smooth([[0, 0, 0], [1, 1, 0], [2, 0, 0], [3, 1, 0]]));
 ```
 
+## Marks and lines
+
+Flat things drawn on or beside the solids. They are centred on the shape's own origin; place them with `.at()`.
+
+| Maker | Makes | Options |
+| --- | --- | --- |
+| `k.face(shape, o)` | a filled patch: a very thin slab of the shape (a screen, a label area). Hides what is behind it | `plane`: `'xy'` lying flat (default), `'xz'` upright facing the front, `'yz'` upright facing right; `crease`, `tone`, `dash` |
+| `k.outline(shape, o)` | the outline of a shape, and of its holes, as lines | `plane`, `tone`, `dash` |
+| `k.stroke(points, o)` | one line through 3D points | `closed`, `tone`, `dash` |
+| `k.strokes(list, o)` | several lines as one part: `[[p, p, ...], ...]` or `[{ points, closed }, ...]` | `tone`, `dash` |
+
+Lines hide nothing and cannot be the hero (the pointer hits faces). `tone` is `contour`, `crease`, `detail`
+(the default for lines), `guide`, `accent` or `ink`; `dash` is `[dash, gap]` in CSS px. Any other option throws.
+
+```js
+k.face(k.rrect(1.2, 0.8, 0.1), { plane: 'xz' }).at(0, -1.002, 0.5);
+k.outline(k.pill(1, 0.2), { plane: 'xy', tone: 'guide' }).at(0, 0, 0.602);
+k.stroke([[0, 0, 0], [0, 0, 1], [0.5, 0, 1.5]], { dash: [5, 4] });
+k.strokes([[[0, 0, 0], [1, 0, 0]], { points: [[0, 0.2, 0], [1, 0.2, 0], [1, 0.6, 0]], closed: true }]);
+```
+
 ## Raw geometry
 
 `k.geo.<name>` gives the triangles of a solid without making a part: `{ positions, indices, rims }`. The names are

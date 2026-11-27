@@ -13,11 +13,11 @@ export default {
   build(k) {
     const base = k.cylinder(1.1, 0.22, { round: 0.05 }).name('base');
     const post = k.cylinder(0.09, 2.4).on(base).name('post');
-    const shade = k.cone(0.95, 0.9, { r2: 0.3 }).on(post).name('shade');
-    k.sphere(0.28).on(post, 0, 0).move(0, 0, -0.25).name('bulb').hero();
+    k.cone(0.95, 0.9, { r2: 0.3 }).on(post).name('shade').hero();       // the hero: the part a visitor can reach
+    k.sphere(0.28).on(post).move(0, 0, -0.25).name('bulb').accent();    // inside the shade: the accent look, no pointer
     k.cylinder(0.16, 0.1, { round: 0.03 }).on(base, 0.6, -0.4).name('switch');
-    void shade;
   },
+  demo: [{ at: 2.0, hover: 'shade' }, { at: 2.6, click: 'shade' }, { at: 4.0, leave: true }],
 };
 ```
 
@@ -134,9 +134,12 @@ export default {
   },
   build(k) {
     const body = k.box(3, 2, 0.6, { r: 0.3, round: 0.06 }).name('body');
-    k.cylinder(0.48, 0.3, { round: 0.08 }).on(body, 0.6, 0).name('button').hero();
+    const well = k.cylinder(0.62, 0.08, { round: 0.02 }).on(body, 0.6, 0).name('well');
+    k.cylinder(0.48, 0.3, { round: 0.08 }).on(well).name('button').hero();
+    k.cylinder(0.14, 0.05).on(body, -0.9, 0.45).name('light');
     k.outline(k.pill(1.1, 0.16)).on(body, -0.75, -0.45);
   },
+  demo: [{ at: 2.0, hover: 'button' }, { at: 2.6, click: 'button' }, { at: 4.0, leave: true }],
 };
 ```
 

@@ -24,10 +24,7 @@ const SKILL = join(ROOT, 'skills', 'rasm');
 // Figures in documents that are not yet exemplary, with the reason. They are still run, as `todo`: their state is
 // printed with every run and cannot be forgotten, but it does not fail the suite. Remove an entry when its figure
 // passes; the aim is an empty list.
-const NOT_YET = {
-  'skills/rasm/references/styles.md "desk-lamp"': 'the hero bulb is completely covered by the shade (structure.hero-visible), and the figure has no demo',
-  'skills/rasm/references/styles.md "night-console"': 'three parts and no demo: two warnings',
-};
+const NOT_YET = {};
 
 function markdownFiles(dir) {
   const out = [];
