@@ -66,6 +66,9 @@ Cheapest first, so a broken file fails in milliseconds.
 | "The demo script is invalid" | A step breaks a rule | Do what the quoted engine message says |
 | "... style and theme combinations failed" | A hard-coded colour (`fillWith('#...')`) or tones forced on every part | Leave fills and tones to the style |
 | "update() reads a state that does not exist" | A typo in `f.s.name`, `f.hover('id')` ... | Use one of the names the message lists |
+| "update() threw an error: rasm: .at() cannot be used inside update(f)" | A build-time call in `update` (it would change the rest pose for good) | The frame-time call the message names: `.offset()`, `.turn()`, `.grow()`, `.alpha()` |
+| "... rasm: f.on() needs the id of a hero" / "there is no hero ..." | `f.hover`, `f.press`, `f.on` or `f.clicks` without an id, or with one that no part has | One of the hero ids the message lists |
+| "The figure did not load: rasm: ..." | The engine refused something in the definition or in `build`: an unknown field or setting, a value of the wrong kind, an undefined argument | What the message says; it names the field or the call, and the line when the mistake is in `build` |
 | "Only N parts" | A placeholder | Add the parts that make the silhouette specific |
 
 ## Reading the sheet

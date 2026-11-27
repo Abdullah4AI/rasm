@@ -124,17 +124,22 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
   { plane })`, `k.stroke(points)`. Planes: `'xy'` on top, `'xz'` facing front, `'yz'` facing right. Put marks a
   hair in front of the surface (0.002) so they are never buried.
 - **Place**: `.at(x, y, z)`, `.on(other, dx, dy)` (stand on top, centred), `.sit(z)`, `.rot(rx, ry, rz)` degrees,
-  `.pivot(x, y, z)` for hinges. Rotate first, then place. **Group**: `k.group(a, b)`, `parent.add(child)`,
-  `k.grid(nx, ny, dx, dy, make)`. A child stood with `.on()` keeps its place when it is added; a child placed with
-  `.at()` is read in its parent's space.
+  `.pivot(x, y, z)` for hinges. Rotate first, then place. Turn a part about one axis only; for a compound turn put
+  it in a group and turn the group (`references/api.md`, "Rotation order"). **Group**: `k.group(a, b)`,
+  `parent.add(child)`, `k.grid(nx, ny, dx, dy, (i, j) => part)` (each part is put on its cell),
+  `k.ringOf(n, (i) => part)` (each part is turned round the vertical axis). A child stood with `.on()` keeps its
+  place when it is added; a child placed with `.at()` is read in its parent's space.
 - **Parts may overlap.** Where two parts meet or pass through each other the engine draws the seam, so a spout can
   simply be pushed into the kettle.
 - **Identity and look**: `.name('lid')`, `.hero()`, `.accent()`, `.tone('detail')`, `.dash()`, `.ghost()`,
   `.fillWith('plate' | 'none' | 'ink' | 'accent')`. Leave colour to the style: a figure made well works in all nine
   (`references/styles.md`).
 - **Motion in `update`**: `.offset(dx, dy, dz)`, `.turn(rx, ry, rz)`, `.grow(s)`, `.alpha(a)`, `.draw(p)`;
-  helpers `f.ramp(t, t0, t1)`, `f.pulse(...)`, `f.clamp`, `f.lerp`. Demo steps: `hover`, `click`, `hold`, `move`,
-  `turn`, `leave`. Leave `duration` out and the loop fits the demo.
+  helpers `f.ramp(t, t0, t1)`, `f.pulse(...)`, `f.clamp`, `f.lerp`. Only these five pose a part in `update`: the
+  build-time calls (`.at()`, `.rot()`, `.scale()`, `.hide()` ...) throw there and name the one to use. On a group
+  they reach every part in it. A part that should appear later gets `.hide()` in `build` and is shown with
+  `.alpha(a)` in `update`. Demo steps: `hover`, `click`, `hold`, `move`, `turn`, `leave`. Leave `duration` out and
+  the loop fits the demo.
 - If a move takes a part outside the rest silhouette (a lid swinging open, a drawer sliding out), tell the frame:
   `fit: { include: [[x, y, z]] }` with the far point.
 - Identical parts that each answer on their own (the keys of a keypad) take numbered hero ids,

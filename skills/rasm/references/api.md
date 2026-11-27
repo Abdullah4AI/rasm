@@ -49,7 +49,9 @@ was meant.
 
 - **solid**: faces and lines. Faces are painted (by default with the background colour) so near parts hide far ones.
   Solids may touch and overlap freely: the engine draws a seam line where two parts meet or pass through each other.
-- **stroke**: lines only (`k.stroke`, `k.outline`, `k.strokes`). Hides nothing.
+- **stroke**: lines only (`k.stroke(points)`, `k.outline(shape)`, `k.strokes(list)`). Hides nothing, and cannot be
+  the hero. Options: `{ tone, dash }` on all three (the same as `.tone()` and `.dash()`), `{ closed: true }` on
+  `k.stroke`, `{ plane: 'xy' | 'xz' | 'yz' }` on `k.outline`. Any other option throws.
 - **group**: no geometry (`k.group`, `k.grid`, `k.ringOf`). Its children move, turn, fade and draw with it.
 
 Solids stand on their own origin: a `k.box(2, 1, 3)` spans z 0..3 and is centred in x and y, so `.at(x, y, z)`
