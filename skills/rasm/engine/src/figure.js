@@ -682,7 +682,8 @@ export class Figure {
           fill *= ramp(at, own[1], own[1] + (shared[1] - shared[0]) * 0.14, 'outQuad');
         } else fill *= pose.fill;
       }
-      if (p.hidden) { alpha = 0; base = 0; }
+      // .hide() means "not there at rest": it holds until update() gives the part an opacity of its own with alpha()
+      if (p.hidden && !d.shown) { alpha = 0; base = 0; }
       if (p.isGuide && !p.guideOn) { alpha = 0; base = 0; }
       if (p.isGuide && !p.isFootprint) alpha *= this.look.stage.grid;
       p.sync();

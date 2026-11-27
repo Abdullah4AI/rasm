@@ -202,8 +202,11 @@ export class Part {
     this.introOpt = { ...(this.introOpt || {}), ...(typeof opt === 'string' ? { type: opt } : opt) };
     return this;
   }
-  /** Hide in the rest pose (show it later with alpha() in update). */
-  hide(h = true) { this.hidden = h; return this; }
+  /**
+   * Not there at rest: the part (with its children) is invisible, hides nothing and cannot be hit, until update()
+   * calls .alpha(a) on it. In a frame where update() does not call alpha() on it, it stays hidden.
+   */
+  hide(h = true) { this.hidden = !!h; return this; }
   /** Lines fade out with distance from the part's origin (used by floor grids). */
   fade(radius) { this.fadeRadius = radius; return this; }
 
@@ -248,15 +251,18 @@ export class Part {
 
   // ------------------------------------------------------------ frame-time (use inside update)
 
-  resetFrame() { this._d = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, alpha: 1, draw: 1, fill: 1 }; }
+  resetFrame() { this._d = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, alpha: 1, draw: 1, fill: 1, shown: false }; }
   /** Move by (dx, dy, dz) for this frame. */
   offset(dx = 0, dy = 0, dz = 0) { const d = this._d; d.x += this.fnum(dx, 'offset'); d.y += this.fnum(dy, 'offset'); d.z += this.fnum(dz, 'offset'); return this; }
   /** Rotate by degrees for this frame, around the pivot. */
   turn(rx = 0, ry = 0, rz = 0) { const d = this._d; d.rx += this.fnum(rx, 'turn'); d.ry += this.fnum(ry, 'turn'); d.rz += this.fnum(rz, 'turn'); return this; }
   /** Scale for this frame, around the pivot. */
   grow(sx = 1, sy = sx, sz = sx) { const d = this._d; d.sx *= this.fnum(sx, 'grow'); d.sy *= this.fnum(sy, 'grow'); d.sz *= this.fnum(sz, 'grow'); return this; }
-  /** Opacity 0..1 for this frame: lines fade, faces go towards the plate colour. 0 removes the part, so it hides nothing. */
-  alpha(a) { this._d.alpha *= Math.min(1, Math.max(0, this.fnum(a, 'alpha'))); return this; }
+  /**
+   * Opacity 0..1 for this frame: lines fade, faces go towards the plate colour. 0 removes the part, so it hides nothing.
+   * This is also what shows a part that was hidden with .hide() in build.
+   */
+  alpha(a) { this._d.alpha *= Math.min(1, Math.max(0, this.fnum(a, 'alpha'))); this._d.shown = true; return this; }
   /** Draw-on progress 0..1 for this frame: strokes draw along their length, solids wipe across. */
   draw(p) { this._d.draw *= Math.min(1, Math.max(0, this.fnum(p, 'draw'))); return this; }
   /** A number for a frame-time call, or an error that names the call and the part: NaN here would silently blank the part. */

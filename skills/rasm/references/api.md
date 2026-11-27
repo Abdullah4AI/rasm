@@ -93,7 +93,7 @@ parent in `update` and the children follow (a lid with a knob; a wheel with spok
 | `.fillWith(mode)` | `'auto'` (style decides) `'plate'` `'none'` `'ink'` `'accent'` or `'#rrggbb'` |
 | `.pattern(false or { ... })` | wall print (`bits`) or hatching (`sketch`) for this part; options in styles.md |
 | `.intro(type or { type, delay, dur, from, dist })` | this part (with its children) enters its own way |
-| `.hide()` | invisible in the rest pose; show it from `update` with a state |
+| `.hide()` | not there at rest: invisible, hides nothing, cannot be hit. `update` shows it by calling `.alpha(a)` on it, for example `lamp.alpha(f.on('button'))`; in a frame without that call it stays hidden. Hiding a group hides its children |
 
 Leave colour alone unless there is a reason. `fillWith('#...')` freezes one colour into every style and theme,
 which is how figures end up invisible on a dark page.
@@ -105,7 +105,7 @@ which is how figures end up invisible on a dark page.
 | `.offset(dx, dy, dz)` | move |
 | `.turn(rx, ry, rz)` | rotate about the pivot, degrees |
 | `.grow(s)` or `.grow(sx, sy, sz)` | scale about the pivot |
-| `.alpha(a)` | 0..1 opacity; at 0 the part is gone and hides nothing |
+| `.alpha(a)` | 0..1 opacity; at 0 the part is gone and hides nothing. It is also what shows a part hidden with `.hide()` |
 | `.draw(p)` | 0..1 draw-on: strokes draw along their length, solids wipe across |
 
 Every frame starts again from the rest pose, so `update` must be a pure function of `f`: no counters, no variables
