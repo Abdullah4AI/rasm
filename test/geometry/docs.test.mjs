@@ -102,7 +102,7 @@ test('the defaults and numbers stated in shapes.md are the real ones', () => {
   assert.ok(near(k.rect(2, 1).translate(1, 0).rotate(90).bounds().cy, 1), 'rotate is counter-clockwise');
   // paths
   assert.equal(k.arc(1, 0, 360).length, 49);
-  assert.equal(k.helix(1, 1, 1).length, 33);
+  assert.equal(k.helix(1, 1, 1).length, 49);
   assert.equal(k.bezier([[0, 0, 0], [1, 1, 0], [2, 0, 0]]).length, 25);
   assert.equal(k.hang([0, 0, 0], [1, 0, 0], 0.2).length, 25);
   assert.deepEqual(k.arc(1, 0, 90, { plane: 'xz' }).at(-1).map((v) => Math.round(v * 1e9) / 1e9), [0, 0, 1]);

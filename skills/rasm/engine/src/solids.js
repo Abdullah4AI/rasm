@@ -532,7 +532,9 @@ function cleanPath(points, closed, who) {
   return kept;
 }
 
-const TURN_LIMIT = 12 * DEG;   // smoothPath adds samples until the path turns less than this at each one
+// smoothPath adds samples until the path turns less than this at each one: the same turn as one side of a
+// 48-sided circle, so a bent tube is as round along its length as a cylinder is around
+const TURN_LIMIT = 7.6 * DEG;
 
 /**
  * A smooth curve through 3D points (centripetal Catmull-Rom). Samples are added only where the curve bends:
@@ -645,7 +647,7 @@ export function helix(r, pitch, turns, o) {
   if (turns === 0) throw new Error('rasm: a helix needs a number of turns other than 0.');
   if (!(r > 0 || r2 > 0)) throw new Error('rasm: a helix needs a radius greater than 0.');
   if (pitch === 0 && r2 === r) throw new Error('rasm: a helix with pitch 0 and one radius is a circle drawn over itself. Give it a pitch, or an end radius r2 for a flat spiral.');
-  const seg = whole(o.seg ?? 32, 'helix seg', 3), start = finite(o.start ?? 0, 'helix start angle') * DEG, c = origin(o.at, 'helix');
+  const seg = whole(o.seg ?? 48, 'helix seg', 3), start = finite(o.start ?? 0, 'helix start angle') * DEG, c = origin(o.at, 'helix');
   const n = Math.max(1, Math.ceil(seg * Math.abs(turns)));
   return Array.from({ length: n + 1 }, (_, i) => {
     const t = i / n, a = start + t * turns * TAU, rad = r + (r2 - r) * t;

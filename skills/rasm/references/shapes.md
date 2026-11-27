@@ -176,7 +176,7 @@ Lists of `[x, y, z]`. A point written `[x, y]` lies on the ground.
 | Maker | What it is | Options (defaults) |
 | --- | --- | --- |
 | `k.arc(r, a0, a1, o)` | part of a circle; `r` may be `[rx, ry]` | `plane` `'xy'` flat, `'xz'` upright facing front, `'yz'` upright facing right; `at` centre; `seg` 48 per full turn |
-| `k.helix(r, pitch, turns, o)` | coil around the vertical axis, rising `pitch` per turn | `r2` end radius (pitch 0 and `r2` make a flat spiral); `seg` 32 per turn; `start` angle; `at`; negative `turns` wind clockwise |
+| `k.helix(r, pitch, turns, o)` | coil around the vertical axis, rising `pitch` per turn | `r2` end radius (pitch 0 and `r2` make a flat spiral); `seg` 48 per turn; `start` angle; `at`; negative `turns` wind clockwise |
 | `k.bezier(controls, o)` | one Bezier curve; 3 control points make a parabola, 4 a cubic | `seg` 24 |
 | `k.polyline(points, { round, seg, closed })` | straight runs joined by arcs of radius `round` | `seg` 6 per quarter turn |
 | `k.hang(a, b, sag, o)` | cable hanging between two points, dipping `sag` at the middle | `seg` 24 |
