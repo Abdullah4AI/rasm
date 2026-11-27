@@ -3,7 +3,8 @@
 //
 // Edge kinds
 //   HARD   (0)  the two faces meet at more than `crease` degrees, or the edge is open (one face). Always drawn.
-//               Also an edge a little under that angle when it carries such a crease straight on.
+//               Also an edge a little under that angle when it carries such a crease straight on, for no
+//               longer than the straight run of true creases it continues.
 //   SMOOTH (1)  the surface is curved here. Drawn only while it is a contour (one face toward the eye, one away),
 //               which the line shader decides per frame from the two opposite vertices c0 and c1.
 //   MARK   (2)  a stroke the author drew. Always drawn. (Made in lines.js, not here.)
@@ -158,28 +159,67 @@ export function analyze(positions, indices, opts = {}) {
   }
 
   // ---- a crease whose angle dips a little under the limit part of the way along is still one crease:
-  // a faint edge joins the hard ones when it carries a hard edge straight on (so a line is not left in pieces)
+  // a faint edge joins the hard ones when it carries a hard edge straight on (so a line is not left in pieces).
+  // How far a crease may run on through faint edges is limited by its own length: the straight run of true
+  // creases behind it. So a long crease bridges a short dip, but a tiny crease at a tight corner cannot pull a
+  // whole fillet ring (whose steps are all a little under the angle) into a line.
   if (faint.length && seeds.length) {
     const FN = faint.length / 4;
     const at = new Map();
     for (let k = 0; k < FN; k++) for (const v of [faint[4 * k], faint[4 * k + 1]]) { if (!at.has(v)) at.set(v, []); at.get(v).push(k); }
-    const taken = new Uint8Array(FN);
     const cosLine = Math.cos(STRAIGHT * DEG);
-    while (seeds.length) {
-      const b = seeds.pop(), a = seeds.pop();
-      for (const [from, v] of [[a, b], [b, a]]) {
-        const list = at.get(v);
-        if (!list) continue;
-        const ux = P[3 * v] - P[3 * from], uy = P[3 * v + 1] - P[3 * from + 1], uz = P[3 * v + 2] - P[3 * from + 2];
-        for (const k of list) {
-          if (taken[k]) continue;
-          const to = faint[4 * k] === v ? faint[4 * k + 1] : faint[4 * k];
-          const vx = P[3 * to] - P[3 * v], vy = P[3 * to + 1] - P[3 * v + 1], vz = P[3 * to + 2] - P[3 * v + 2];
-          if (ux * vx + uy * vy + uz * vz < cosLine * Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz)) continue;
-          taken[k] = 1;
-          hard.push(faint[4 * k], faint[4 * k + 1], faint[4 * k + 2], faint[4 * k + 3]);
-          seeds.push(v, to);
-        }
+    const elen = (a, b) => Math.hypot(P[3 * b] - P[3 * a], P[3 * b + 1] - P[3 * a + 1], P[3 * b + 2] - P[3 * a + 2]);
+    const straightOn = (from, v, to) => {
+      const ux = P[3 * v] - P[3 * from], uy = P[3 * v + 1] - P[3 * from + 1], uz = P[3 * v + 2] - P[3 * from + 2];
+      const vx = P[3 * to] - P[3 * v], vy = P[3 * to + 1] - P[3 * v + 1], vz = P[3 * to + 2] - P[3 * v + 2];
+      return ux * vx + uy * vy + uz * vz >= cosLine * Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz);
+    };
+    // straight runs of true creases: edges joined where one carries the other straight on
+    const SN = seeds.length / 2;
+    const root = new Int32Array(SN).map((_, i) => i);
+    const find = (x) => { while (root[x] !== x) { root[x] = root[root[x]]; x = root[x]; } return x; };
+    const sat = new Map();
+    for (let i = 0; i < SN; i++) for (const v of [seeds[2 * i], seeds[2 * i + 1]]) { if (!sat.has(v)) sat.set(v, []); sat.get(v).push(i); }
+    for (const [v, list] of sat) {
+      for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+        const i = list[x], j = list[y];
+        const fi = seeds[2 * i] === v ? seeds[2 * i + 1] : seeds[2 * i], tj = seeds[2 * j] === v ? seeds[2 * j + 1] : seeds[2 * j];
+        if (straightOn(fi, v, tj)) root[find(i)] = find(j);
+      }
+    }
+    const run = new Float64Array(SN);
+    for (let i = 0; i < SN; i++) run[find(i)] += elen(seeds[2 * i], seeds[2 * i + 1]);
+    // spread from every crease end, always taking the walk with the most length left first (a max-heap), so the
+    // result does not depend on the order of the mesh: a faint edge is drawn when some walk reaches it with
+    // at least its own length left
+    const heap = [];   // [budget, from, v]
+    const push = (item) => { heap.push(item); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] >= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] > heap[m][0]) m = l; if (r < heap.length && heap[r][0] > heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; }
+      }
+      return top;
+    };
+    for (let i = 0; i < SN; i++) {
+      const a = seeds[2 * i], b = seeds[2 * i + 1], budget = run[find(i)] * (1 + 1e-9);
+      push([budget, a, b]); push([budget, b, a]);
+    }
+    const taken = new Uint8Array(FN);
+    while (heap.length) {
+      const [budget, from, v] = pop();
+      const list = at.get(v);
+      if (!list) continue;
+      for (const k of list) {
+        if (taken[k]) continue;
+        const to = faint[4 * k] === v ? faint[4 * k + 1] : faint[4 * k];
+        const l = elen(v, to);
+        if (l > budget || !straightOn(from, v, to)) continue;
+        taken[k] = 1;
+        hard.push(faint[4 * k], faint[4 * k + 1], faint[4 * k + 2], faint[4 * k + 3]);
+        push([budget - l, v, to]);
       }
     }
     for (let k = 0; k < FN; k++) if (!taken[k]) smooth.push(faint[4 * k], faint[4 * k + 1], faint[4 * k + 2], faint[4 * k + 3]);

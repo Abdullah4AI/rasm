@@ -391,6 +391,8 @@ test('sweep options: scale tapers, twist turns, holes make pipes; bad input is r
   assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 0), /rasm: tube radius must be greater than 0/);
   assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 1, { scale: 0 }), /rasm: .*scale/);
   assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 1, { closed: true }), /rasm: .*closed path.*3/);
+  assert.throws(() => S3.sweep(S2.rect(0.4, 0.4), [[0, 0, 0], [0, 0, 3]], { twist: 1e6 }), /rasm: a twist that turns 1000000 degrees .*more than the 2,000/);
+  assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 1, 8), /rasm: tube takes its options as an object/);
 });
 
 test('geo helpers: fromGeometry, mapGeo, mergeGeos, geoBounds', () => {
@@ -425,4 +427,87 @@ test('geo helpers: fromGeometry, mapGeo, mergeGeos, geoBounds', () => {
   assert.equal(topology(analyze(both.positions, both.indices)).components, 2);
   assert.throws(() => S3.mergeGeos([]), /rasm: mergeGeos\(\) needs/);
   assert.throws(() => S3.mergeGeos([geo, {}]), /rasm: mergeGeos\(\) needs/);
+});
+
+test('sweep scale: a function with a kink is followed on a straight run, wherever the kink falls', () => {
+  // radius of the tube at height z: the largest distance from the axis among the points at that height
+  const radiusAt = (geo, z) => {
+    let r = -1;
+    for (let i = 0; i < geo.positions.length; i += 3) if (Math.abs(geo.positions[i + 2] - z) < 1e-6) r = Math.max(r, Math.hypot(geo.positions[i], geo.positions[i + 1]));
+    return r;
+  };
+  const straight = [[0, 0, 0], [0, 0, 2]];
+  const hourglass = S3.tube(straight, 0.5, { scale: (t) => 0.3 + 1.4 * Math.abs(t - 0.5) });
+  assertClosed(hourglass, 'hourglass');
+  close(radiusAt(hourglass, 1), 0.15, 1e-6, 'the waist');
+  close(radiusAt(hourglass, 0), 0.5, 1e-6, 'the foot');
+  const spindle = S3.tube(straight, 0.5, { scale: (t) => 1 - Math.abs(2 * t - 1) });
+  assertClosed(spindle, 'spindle');
+  close(radiusAt(spindle, 1), 0.5, 1e-6, 'the spindle is full width in the middle');
+  for (const kink of [0.25, 0.75, 0.125, 0.3]) {
+    const tent = S3.tube(straight, 0.5, { scale: (t) => (t < kink ? 1 + t : 1 + kink - (t - kink)) });
+    assertClosed(tent, `kink at ${kink}`);
+    assert.ok(tent.positions.length / 3 > 16 * 10, `kink at ${kink}: rings were added along the run`);
+  }
+  // [sx, sy] from a function, kinked at the middle
+  assertClosed(S3.sweep(S2.rect(1, 1), straight, { scale: (t) => [1, 1.5 - Math.abs(t - 0.5)] }), 'two-axis kink');
+  // a function that is a straight line still gets only its two end rings
+  assert.equal(S3.tube(straight, 1, { seg: 12, scale: (t) => 1 - 0.5 * t }).positions.length / 3, 24);
+});
+
+test('lathe checks its profile: a forgotten closed loop, a profile that crosses or touches itself, or no thickness', () => {
+  assert.throws(() => S3.lathe([[1, 0], [1.4, 0], [1.4, 0.8], [1, 0.8], [1, 0]]), /rasm: the lathe profile ends where it starts \(\[1, 0\]\), so it is a closed loop: pass \{ closed: true \}/);
+  assert.throws(() => S3.lathe([[0.5, 0.4], [1.3, 0.4]]), /rasm: the lathe profile has no thickness/);
+  assert.throws(() => S3.lathe([[0, 1], [1, 1]]), /rasm: the lathe profile has no thickness/);
+  assert.throws(() => S3.lathe([[0, 0], [1, 0], [1.3, 1.4], [1.4, 1.4], [0.9, 0.12], [0, 0.12]]), /rasm: the lathe profile crosses itself near \[radius, z\] = \[/);
+  assert.throws(() => S3.lathe([[1, 0], [1, 1], [2, 1], [1, 1], [1, 2]]), /rasm: the lathe profile touches itself near \[radius, z\] = \[1, 1\]/);
+  assert.throws(() => S3.lathe([[0.5, 0], [0.5, 1], [1.5, 1], [1.5, 0.8], [0.7, 0.8], [0.7, 0]]), /touches itself .*pass \{ closed: true \}/);
+  assert.throws(() => S3.lathe([[1, 0], [2, 0]], { closed: true }), /rasm: a closed lathe profile .*at least 3/);
+  assert.throws(() => S3.lathe([[1, 0], [2, 1], [2, 0], [1, 1]], { closed: true }), /rasm: the lathe profile crosses itself/);
+  // an open shell is checked as an open line: it may wind back under its start without a closing edge in the way
+  assert.throws(() => S3.lathe([[1, 1], [1, 0], [0.5, 0], [0.5, 2]]), /rasm: the lathe profile crosses itself/);   // capped, the cap at z 1 cuts the wall
+  assertClosed(S3.lathe([[1, 1], [1, 0], [0.5, 0], [0.5, 0.5]], { seg: 16 }), 'a hook profile');
+  assert.ok(S3.lathe([[1, 1], [1, 0], [0.5, 0], [0.5, 2]], { cap: false }).indices.length > 0, 'an open hook shell builds');
+  assert.throws(() => S3.lathe([[1, 0], [1, 1], [0.5, 1], [1.5, 0.5]], { cap: false }), /rasm: the lathe profile crosses itself/);
+  // still allowed: touching the axis in the middle (two solids meeting in a point), runs along the axis
+  assert.ok(S3.lathe([[0, 0], [1, 0.5], [0, 1], [1, 1.5], [0, 2]]).indices.length > 0);
+  assertClosed(S3.lathe([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]), 'a profile that goes back down the axis');
+  // and random vases with walls that clear each other build closed; those whose walls cross are refused
+  const rng = mulberry32(83);
+  let built = 0, refused = 0;
+  for (let k = 0; k < 200; k++) {
+    const n = rng.int(3, 7), t = rng.range(0.02, 0.3);
+    const outer = Array.from({ length: n }, (_, i) => [rng.range(0.4, 1.5), (i / (n - 1)) * 2]);
+    const inner = outer.slice(1).reverse().map(([r, z]) => [r - t, z + t * rng.range(-1.5, 1.5)]).filter(([r]) => r > 0);
+    const profile = [[0, 0], ...outer, ...inner, [0, t]];
+    try { assertClosed(S3.lathe(profile, { seg: 16 }), `vase ${k}`); built++; } catch (e) { assert.match(e.message, /^rasm: the lathe profile (crosses|touches) itself/, `vase ${k}`); refused++; }
+  }
+  assert.ok(built > 50 && refused > 5, `${built} built, ${refused} refused`);
+});
+
+test('closed sweeps with a twist: seamless when the section repeats at that angle, refused otherwise', () => {
+  const ring = S3.loopPath(S2.circle(1.3, 64));
+  assertClosed(S3.sweep(S2.rect(0.7, 0.08), ring, { closed: true, smooth: false, twist: 180 }), 'a band with a half twist', { euler: 0 });
+  assertClosed(S3.sweep(S2.rect(0.3, 0.3), ring, { closed: true, smooth: false, twist: 90 }), 'a square bar with a quarter twist', { euler: 0 });
+  assertClosed(S3.sweep(S2.ngon(3, 0.2), ring, { closed: true, twist: 120 }), 'a three-lobed bar', { euler: 0 });
+  assertClosed(S3.sweep(S2.rect(0.7, 0.08), ring, { closed: true, smooth: false, twist: 720 }), 'two whole turns', { euler: 0 });
+  assert.throws(() => S3.sweep(S2.rect(0.7, 0.08), ring, { closed: true, smooth: false, twist: 45 }), /rasm: a closed sweep with a twist of 45 degrees would crack where its ends meet/);
+  // a one-sided surface cannot be given a thickness
+  const moebius = (u, v) => { const a = u * TAU, w = (v - 0.5) * 0.6; return [(1 + w * Math.cos(a / 2)) * Math.cos(a), (1 + w * Math.cos(a / 2)) * Math.sin(a), 1 + w * Math.sin(a / 2)]; };
+  assert.throws(() => S3.surface(moebius, 48, 4, { thickness: 0.05 }), /rasm: surface thickness needs a surface with two sides.*k\.sweep/);
+});
+
+test("tube and sweep cap: 'round' end in a dome with no line at the join", () => {
+  const straight = S3.tube([[0, 0, 0], [0, 0, 2]], 0.3, { cap: 'round', seg: 24 });
+  const { an, volume } = assertClosed(straight, 'sausage');
+  assert.equal(an.stats.hard, 0, 'no crease at the join or anywhere');
+  const b = S3.geoBounds(straight);
+  close(b.min[2], -0.3, 1e-6); close(b.max[2], 2.3, 1e-6);
+  near(volume, kappa(24) * 0.09 * 2 + (4 / 3) * Math.PI * 0.027, 0.04);
+  assertClosed(S3.tube(S3.polyline([[0, 0, 0], [0, 0, 2], [1, 0, 2]], { round: 0.4 }), 0.2, { cap: 'round', smooth: false }), 'a bent arm');
+  assertClosed(S3.tube([[0, 0, 0], [0, 0, 2]], 0.3, { cap: 'round', scale: [1, 0.5] }), 'a tapered arm');
+  assertClosed(S3.sweep(S2.rect(0.4, 0.2), [[0, 0, 0], [2, 0, 0]], { cap: 'round' }), 'a flat bar with round ends');
+  assert.throws(() => S3.sweep(S2.ring(0.4, 0.2), [[0, 0, 0], [2, 0, 0]], { cap: 'round' }), /rasm: cap: 'round' needs a section without holes/);
+  assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0], [1, 1, 0]], 0.1, { cap: 'round', closed: true }), /a closed path has none/);
+  assert.throws(() => S3.tube([[0, 0, 0], [1, 0, 0]], 0.1, { cap: 'dome' }), /rasm: sweep cap must be true \(flat\), false \(open\) or 'round'/);
 });

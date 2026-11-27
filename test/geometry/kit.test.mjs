@@ -98,3 +98,34 @@ test('shape makers and path helpers are on the kit', () => {
   assert.throws(() => k.rbox(1, 1, 1), /rasm: rbox radius must be a finite number/);
   assert.throws(() => k.surface(null), /rasm: surface\(\) needs a function/);
 });
+
+test('maker options are checked: wrong names, numbers in place of options and bad creases throw', () => {
+  const { k } = nodeKit();
+  const pts = [[0, 0, 0], [1, 0, 0], [1, 1, 0]];
+  const cases = [
+    [() => k.box(2, 2, 0.6, { radius: 0.5 }), /rasm: k\.box has no option `radius`\. Options: r, round, roundBottom, taper, seg, rim, crease, tone, dash\./],
+    [() => k.box(1, 2, 3, { axis: 'y' }), /rasm: k\.box has no option `axis`/],
+    [() => k.tube(pts, 0.09, { close: true }), /rasm: k\.tube has no option `close`.*closed/],
+    [() => k.sphere(0.9, 8), /rasm: k\.sphere takes its options as an object such as \{ seg: 8 \}, got 8\./],
+    [() => k.capsule(0.4, 2, 12), /rasm: k\.capsule takes its options as an object/],
+    [() => k.tube(pts, 0.1, 8), /rasm: k\.tube takes its options as an object/],
+    [() => k.cylinder(1, 1, { segments: 6 }), /rasm: k\.cylinder has no option `segments`/],
+    [() => k.cylinder(1, 1, { crease: 'sharp' }), /rasm: k\.cylinder crease must be an angle in degrees/],
+    [() => k.wedge(1, 1, 1, { seg: 3 }), /rasm: k\.wedge has no option `seg`/],
+    [() => k.polyline(pts, 0.5), /rasm: polyline takes its options as an object such as \{ round: 0\.5 \}/],
+    [() => k.poly([[0, 0], [1, 0], [0, 1]], 0.4), /rasm: poly takes its options as an object/],
+    [() => k.path('M0 0H2V2Z', 3), /rasm: path takes its options as an object/],
+    [() => k.path('M0 0H2V2Z', { size: -3 }), /rasm: path size must be greater than 0/],
+    [() => k.arc(1, 0, 90, 'xz'), /rasm: arc takes its options as an object such as \{ plane: \.\.\. \}, got "xz"/],
+    [() => k.loop(k.rect(1, 1), 'xz'), /rasm: loop takes its options as an object/],
+    [() => k.geo.cone(1, 2, { axis: 'x' }), /rasm: cone has no option `axis`/],
+    [() => k.rrect(2, 1, -0.3), /rasm: rrect radius must not be negative/],
+    [() => k.capsule(1, -5), /rasm: capsule height must be greater than 0/],
+  ];
+  for (const [f, re] of cases) assert.throws(f, re);
+  // what is allowed still works, including options in place of nu, nv on surface and seg as a number on k.geo
+  assert.ok(k.box(2, 2, 1, { r: 0.3, round: 0.1, crease: 20, tone: 'detail' }).stats.triangles > 0);
+  assert.ok(k.surface((u, v) => [u, v, 1], { thickness: 0.1 }).stats.triangles > 0);
+  assert.ok(k.geo.sphere(1, { seg: 12 }).indices.length > 0 && k.geo.sphere(1, 12).indices.length === k.geo.sphere(1, { seg: 12 }).indices.length);
+  assert.ok(k.geo.capsule(0.5, 2, { seg: 12 }).indices.length > 0 && k.geo.dome(1, { seg: 12 }).indices.length > 0);
+});

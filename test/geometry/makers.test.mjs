@@ -544,3 +544,34 @@ test('hull: the convex solid round any set of points', () => {
   assert.throws(() => S3.hull([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, NaN]]), /rasm: hull point 3 z must be a finite number/);
   assert.throws(() => S3.hull([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0]]), /rasm: hull point 3 must be \[x, y, z\]/);
 });
+
+test('polyhedron: a face whose corners are listed in zig-zag order is refused, and says so', () => {
+  const C = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+  const sides = [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+  assert.throws(() => S3.polyhedron(C, [[0, 3, 2, 1], [4, 5, 7, 6], ...sides]), /rasm: polyhedron face 1 lists its corners out of order \(\[4, 5, 7, 6\]\).*List them in order round the face/);
+  const V = [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-0.5, -0.5, 1], [0.5, -0.5, 1], [0.5, 0.5, 1], [-0.5, 0.5, 1]];
+  assert.throws(() => S3.polyhedron(V, [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 4, 5], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]), /rasm: polyhedron face 2 lists its corners out of order \(\[0, 1, 4, 5\]\)/);
+  const P = [[-1, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1.6], [-1, 0, 1], [-1, 2, 0], [1, 2, 0], [1, 2, 1], [0, 2, 1.6], [-1, 2, 1]];
+  const walls = [[0, 1, 6, 5], [1, 2, 7, 6], [2, 3, 8, 7], [3, 4, 9, 8], [4, 0, 5, 9]];
+  assert.throws(() => S3.polyhedron(P, [[0, 1, 3, 2, 4], [5, 6, 7, 8, 9], ...walls]), /rasm: polyhedron face 0 lists its corners out of order/);
+  assertClosed(S3.polyhedron(P, [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9], ...walls]), 'the same house in order');
+});
+
+test('surface base: a sheet that folds over, overhangs or stands upright is refused, not left open', () => {
+  assert.throws(() => S3.surface((u, v) => [Math.sin(u * 4), v, u * 2 + 1], 16, 4, { base: 0 }), /rasm: surface base needs a surface with one border that does not fold over itself/);
+  assert.throws(() => S3.surface((u, v) => [u, 0, v + 1], 4, 4, { base: 0 }), /rasm: surface base needs .*(no area|fold)/);
+  // an overhang inside, with a border that does not fold: pieces face down
+  assert.throws(() => S3.surface((u, v) => [u + 0.3 * Math.sin(u * 2 * Math.PI) * Math.sin(v * Math.PI), v, 1 + u], 24, 12, { base: 0 }), /rasm: surface base .*overhangs/);
+  assertClosed(S3.surface((u, v) => [u * 2, v * 2, 1 + 0.3 * Math.sin(u * 5)], 16, 8, { base: 0 }), 'a height field still builds');
+});
+
+test('loft smooth: never overshoots a section, so a straight run stays straight after a shoulder', () => {
+  const widthAt = (geo, z) => { let m = 0; for (let i = 0; i < geo.positions.length; i += 3) if (Math.abs(geo.positions[i + 2] - z) < 1e-4) m = Math.max(m, Math.abs(geo.positions[i])); return 2 * m; };
+  const minWidth = (geo, z0, z1) => { const w = new Map(); for (let i = 0; i < geo.positions.length; i += 3) { const z = Math.round(geo.positions[i + 2] * 1e5); if (z / 1e5 < z0 || z / 1e5 > z1) continue; w.set(z, Math.max(w.get(z) ?? 0, Math.abs(geo.positions[i]))); } return 2 * Math.min(...w.values()); };
+  const screwdriver = S3.loft([{ shape: S2.ngon(6, 0.5), z: 0 }, { shape: S2.ngon(6, 0.5), z: 1.8 }, { shape: S2.circle(0.06, 24), z: 2 }, { shape: S2.circle(0.06, 24), z: 5 }], { smooth: true });
+  assertClosed(screwdriver, 'screwdriver');
+  close(minWidth(screwdriver, 2, 5), 0.12, 1e-6, 'the shaft keeps its width');
+  close(widthAt(screwdriver, 0.9), 1, 1e-6, 'the handle does not barrel');
+  const bottle = S3.loft([{ shape: S2.circle(0.7), z: 0 }, { shape: S2.circle(0.7), z: 1.2 }, { shape: S2.circle(0.25), z: 1.8 }, { shape: S2.circle(0.25), z: 2.4 }], { smooth: true });
+  close(widthAt(bottle, 0.6), 1.4, 1e-6, 'straight body'); close(minWidth(bottle, 1.8, 2.4), 0.5, 1e-6, 'straight neck');
+});
