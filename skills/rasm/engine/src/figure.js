@@ -7,7 +7,7 @@ import { sharedLineUniforms, TONE } from './lines.js';
 import { sharedFillUniforms } from './fills.js';
 import { Part, createKit, PATTERN_ID } from './kit.js';
 import { resolveLook, STYLE_NAMES, DEFAULT_ACCENT, hex, toHex } from './styles.js';
-import { States, Channel, introPose, ramp, pulse, clamp, lerp, EASE } from './anim.js';
+import { States, introPose, ramp, pulse, clamp, lerp, EASE } from './anim.js';
 import { attachPointer, watchVisibility, ORBIT } from './interact.js';
 import * as S2 from './shapes.js';
 
