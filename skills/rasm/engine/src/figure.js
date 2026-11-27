@@ -736,7 +736,8 @@ export class Figure {
     const f = {
       t, dt: 0, reduced: this.reduced, intro: this.introEnd > 0 ? clamp(introT / this.introEnd) : 1, duration: this.duration, demo: this.demoOn,
       s: values, parts: Object.fromEntries(this.named), refs: this.refs,
-      hover: (id) => values[`hover:${id}`], press: (id) => values[`press:${id}`], clicks: (id) => Math.round(values[`clicks:${id}`]), on: (id) => values[`on:${id}`],
+      hover: (id) => values[`hover:${this.heroKey('hover', id)}`], press: (id) => values[`press:${this.heroKey('press', id)}`],
+      clicks: (id) => Math.round(values[`clicks:${this.heroKey('clicks', id)}`]), on: (id) => values[`on:${this.heroKey('on', id)}`],
       ramp, pulse, clamp, lerp, ease: EASE,
     };
     for (const p of this.allParts) p.resetFrame();
@@ -825,6 +826,19 @@ export class Figure {
     this.updateFades();
     this.updateCursor(t);
     this.render();
+  }
+
+  /**
+   * The id that f.hover / f.press / f.on / f.clicks was asked about, if it is a hero of this figure. Anything else
+   * (no id, a misspelt id, a part) would read 0 for ever and leave the figure dead without a word.
+   */
+  heroKey(call, id) {
+    if (this.heroes.has(id)) return id;
+    const ids = [...this.heroes.keys()], list = ids.length ? ids.map((h) => `"${h}"`).join(', ') : 'none (call .hero() on a part in build(k))';
+    if (id instanceof Part) throw new Error(`rasm: f.${call}() takes the id of a hero (a string), not the part itself.${id.heroId ? ` Write f.${call}("${id.heroId}").` : ''} Heroes of this figure: ${list}.`);
+    if (id === undefined) throw new Error(`rasm: f.${call}() needs the id of a hero, as in f.${call}(${ids.length ? `"${ids[0]}"` : '"lid"'}). Heroes of this figure: ${list}.`);
+    const near = typeof id === 'string' ? closest(id, ids) : null;
+    throw new Error(`rasm: f.${call}(${show(id)}): there is no hero ${show(id)}, so it would read 0 for ever.${near ? ` Did you mean "${near}"?` : ''} Heroes of this figure: ${list}.`);
   }
 
   wipeRange(p, right) {

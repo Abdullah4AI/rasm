@@ -131,18 +131,33 @@ export class Part {
 
   // ------------------------------------------------------------ build-time: pose
 
+  // Every number of these calls is checked. A value that was written but is undefined (a misspelt property, as in
+  // .at(0, 0, body.height)) is refused: taking it for 0 would put the part somewhere else without a word.
+
   /** Rest position of the part's origin, in its parent's space. Solids stand on their origin. */
-  at(x = 0, y = 0, z = 0) { this.made('at'); this.pos = [num(x, '.at() x'), num(y, '.at() y'), num(z, '.at() z')]; this.stood = false; return this.sync(); }
-  move(dx = 0, dy = 0, dz = 0) { this.made('move'); this.pos = [this.pos[0] + dx, this.pos[1] + dy, this.pos[2] + dz]; return this.sync(); }
-  /** Rest rotation in degrees about the x, y and z axes (applied in that order), around the pivot. */
-  rot(rx = 0, ry = 0, rz = 0) { this.made('rot'); this.rotation = [num(rx, '.rot() x'), num(ry, '.rot() y'), num(rz, '.rot() z')]; return this.sync(); }
-  scale(sx = 1, sy = sx, sz = sx) { this.made('scale'); this.scl = [sx, sy, sz]; return this.sync(); }
+  at(...xyz) { this.made('at'); this.pos = numbers(xyz, '.at()', ['x', 'y', 'z'], [0, 0, 0]); this.stood = false; return this.sync(); }
+  /** Shift the rest position from where it is. */
+  move(...d) { this.made('move'); const [dx, dy, dz] = numbers(d, '.move()', ['dx', 'dy', 'dz'], [0, 0, 0]); this.pos = [this.pos[0] + dx, this.pos[1] + dy, this.pos[2] + dz]; return this.sync(); }
+  /**
+   * Rest rotation in degrees, around the pivot. With more than one angle the order matters, and it is fixed: the
+   * part is turned about z first, then about y, then about x, each about the parent's axes (see references/api.md).
+   */
+  rot(...r) { this.made('rot'); this.rotation = numbers(r, '.rot()', ['rx', 'ry', 'rz'], [0, 0, 0]); return this.sync(); }
+  /** Rest scale, around the pivot: scale(s), or scale(sx, sy, sz). A negative number mirrors; 0 is refused. */
+  scale(...sc) {
+    this.made('scale');
+    const [sx] = numbers(sc.slice(0, 1), '.scale()', ['s'], [1]);
+    const scl = numbers(sc, '.scale()', ['sx', 'sy', 'sz'], [sx, sx, sx]);
+    if (scl.includes(0)) throw new Error(`rasm: .scale() cannot be 0 (got ${scl.join(', ')}): a part scaled to nothing has no place to stand and nothing to draw. To make a part invisible use .hide() in build(k), or .alpha(0) in update(f).`);
+    this.scl = scl; return this.sync();
+  }
   /** The point (in the part's own space) that rotation and scale happen around. Default: the origin. */
-  pivot(x = 0, y = 0, z = 0) { this.made('pivot'); this.piv = [x, y, z]; return this.sync(); }
+  pivot(...xyz) { this.made('pivot'); this.piv = numbers(xyz, '.pivot()', ['x', 'y', 'z'], [0, 0, 0]); return this.sync(); }
 
   /** Lift or lower the part so its lowest point rests at world height z. */
-  sit(z = 0) {
+  sit(...height) {
     this.made('sit');
+    const [z] = numbers(height, '.sit()', ['z'], [0]);
     const b = this.bounds();
     this.stood = true;
     return this.shiftWorld(0, 0, z - b.min[2]);
@@ -155,9 +170,10 @@ export class Part {
    * shape of its own, so it is measured by everything in it (except this part).
    * The top of the box is the highest point of `other`: exact on a flat top, too high off the middle of a dome.
    */
-  on(other, dx = 0, dy = 0) {
+  on(other, ...shift) {
     this.made('on');
     if (!(other instanceof Part)) throw new Error(`rasm: .on() needs the part to stand on, as in knob.on(lid), got ${say(other)}.`);
+    const [dx, dy] = numbers(shift, '.on()', ['dx', 'dy'], [0, 0]);
     if (other === this) throw new Error(`rasm: .on() cannot stand ${this.label()} on itself. Pass the part it should stand on.`);
     if (this.holds(other)) throw new Error(`rasm: .on() cannot stand ${this.label()} on ${other.label()}, which is inside it: a parent carries its children along, so it can never come to rest on one. Stand the child on the parent instead: child.on(parent).`);
     const o = other.bounds({ without: this, own: other.kind !== 'group' });
@@ -379,11 +395,11 @@ export class Part {
 
   resetFrame() { this._d = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, alpha: 1, draw: 1, fill: 1, shown: false }; }
   /** Move by (dx, dy, dz) for this frame. */
-  offset(dx = 0, dy = 0, dz = 0) { this.posed('offset'); const d = this._d; d.x += this.fnum(dx, 'offset'); d.y += this.fnum(dy, 'offset'); d.z += this.fnum(dz, 'offset'); return this; }
-  /** Rotate by degrees for this frame, around the pivot. */
-  turn(rx = 0, ry = 0, rz = 0) { this.posed('turn'); const d = this._d; d.rx += this.fnum(rx, 'turn'); d.ry += this.fnum(ry, 'turn'); d.rz += this.fnum(rz, 'turn'); return this; }
-  /** Scale for this frame, around the pivot. */
-  grow(sx = 1, sy = sx, sz = sx) { this.posed('grow'); const d = this._d; d.sx *= this.fnum(sx, 'grow'); d.sy *= this.fnum(sy, 'grow'); d.sz *= this.fnum(sz, 'grow'); return this; }
+  offset(...v) { this.posed('offset'); const d = this._d, [dx, dy, dz] = this.fnums(v, 'offset', [0, 0, 0]); d.x += dx; d.y += dy; d.z += dz; return this; }
+  /** Rotate by degrees for this frame, around the pivot. The angles add to the rest rotation, so they follow its order (see rot). */
+  turn(...v) { this.posed('turn'); const d = this._d, [rx, ry, rz] = this.fnums(v, 'turn', [0, 0, 0]); d.rx += rx; d.ry += ry; d.rz += rz; return this; }
+  /** Scale for this frame, around the pivot: grow(s), or grow(sx, sy, sz). */
+  grow(...v) { this.posed('grow'); const d = this._d, [s1] = this.fnums(v.slice(0, 1), 'grow', [1]), [sx, sy, sz] = this.fnums(v, 'grow', [s1, s1, s1]); d.sx *= sx; d.sy *= sy; d.sz *= sz; return this; }
   /**
    * Opacity 0..1 for this frame: lines fade, faces go towards the plate colour. 0 removes the part, so it hides nothing.
    * This is also what shows a part that was hidden with .hide() in build.
@@ -393,8 +409,13 @@ export class Part {
   draw(p) { this.posed('draw'); this._d.draw *= Math.min(1, Math.max(0, this.fnum(p, 'draw'))); return this; }
   /** A number for a frame-time call, or an error that names the call and the part: NaN here would silently blank the part. */
   fnum(v, call) {
-    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`rasm: ${call}() on ${this.id ? `part "${this.id}"` : 'a part'} was given ${typeof v === 'number' ? v : JSON.stringify(v)}; it needs finite numbers. Check the values in update(f): an unknown state reads 0, a division by 0 gives Infinity or NaN.`);
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`rasm: ${call}() on ${this.id ? `part "${this.id}"` : 'a part'} was given ${say(v)}; it needs finite numbers. ${v === undefined ? numberHint(v).trim() : 'Check the values in update(f): an unknown state reads 0, a division by 0 gives Infinity or NaN.'}`);
     return v;
+  }
+  /** The numbers of a frame-time call: the ones that were written, checked, then the defaults. */
+  fnums(given, call, defaults) {
+    if (given.length > defaults.length) throw new Error(`rasm: ${call}() on ${this.id ? `part "${this.id}"` : 'a part'} takes at most ${defaults.length} numbers, got ${given.length}.`);
+    return defaults.map((d, i) => (i < given.length ? this.fnum(given[i], call) : d));
   }
 
   // ------------------------------------------------------------ internals
@@ -497,6 +518,15 @@ function numberHint(v) {
 function num(v, what) {
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`rasm: ${what} must be a finite number, got ${say(v)}.${numberHint(v)}`);
   return v;
+}
+
+/**
+ * The numbers of a build-time call: the ones that were written, checked, then the defaults for the rest.
+ * `call` is how the call reads ('.at()'), `names` what each number is.
+ */
+function numbers(given, call, names, defaults) {
+  if (given.length > names.length) throw new Error(`rasm: ${call} takes ${names.length === 1 ? 'one number' : `at most ${names.length} numbers`} (${names.join(', ')}), got ${given.length}.${Array.isArray(given[0]) ? ' A list can be spread: ' + call.replace('()', '(...list)') + '.' : ''}`);
+  return names.map((name, i) => (i < given.length ? num(given[i], `${call} ${name}`) : defaults[i]));
 }
 
 export { PATTERN_ID };

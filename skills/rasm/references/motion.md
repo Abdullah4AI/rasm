@@ -92,6 +92,7 @@ The calls that set the rest pose and the look (`at`, `move`, `on`, `sit`, `rot`,
 | `f.s.<name>` | the value of a state now (a name that was never used reads 0) |
 | `f.hover(id)`, `f.press(id)`, `f.on(id)` | built-in springs of a hero, 0..1: under the pointer, held down, a toggle that every click flips |
 | `f.clicks(id)` | how many times the hero has been clicked (a whole number) |
+| | `id` is the id of a hero, a string. Anything else (no id, a misspelt id, the part itself) is an error that lists the figure's heroes |
 | `f.refs`, `f.parts.<name>` | what `build` returned; every named part |
 | `f.intro` | 0..1 through the intro, 1 once it is over (it counts back down in a loop's ending) |
 | `f.reduced` | true when the visitor asked for less motion |

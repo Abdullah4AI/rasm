@@ -71,6 +71,14 @@ or `.on()` to ground them.
 
 `part.top`, `part.center`, `part.size` and `part.bounds()` read the current world box, so you can compute positions
 from parts already placed: `handle.at(body.center[0], body.bounds().min[1] - 0.1, body.top * 0.6)`.
+`top` is a number; `center` and `size` are lists `[x, y, z]`; `bounds()` gives `{ min: [x, y, z], max: [x, y, z] }`;
+`part.pos` is the rest position of the part's origin in its parent's space. There is no `.height`, `.width`,
+`.center.x` or `.size.z`.
+
+Every number given to these calls is checked. One that is written but undefined (`.at(0, 0, body.height)`), a
+string (`.rot('90', 0, 0)`), a list (`.at(body.center)`: spread it, `.at(...body.center)`) or `NaN` stops the
+figure with the call and the argument named. A number that is left out takes its default: `.at(1, 2)` is
+`.at(1, 2, 0)`, `.scale(2)` scales all three axes.
 
 Order matters for `.on()` and `.sit()`: they read the part's bounds at the moment you call them, so rotate and
 scale first, then place.
