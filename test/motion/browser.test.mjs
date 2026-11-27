@@ -421,19 +421,26 @@ test('the clock sleeps off screen and in a hidden tab, and wakes without a jump'
     await p.eval('(A.play(), true)');
     await p.waitFor('A.asleep === true && A.raf === 0', { what: 'figure A, now scrolled away, to sleep' });
     const t0 = await p.eval('A.t');
-    await p.eval('(window.scrollTo(0, 0), true)');
+    // It stays asleep for a good second: time that must not be added to its clock. After waking the clock may
+    // have moved by the time it has been awake, however slow this machine draws, and by no more.
+    await p.waitFor('new Promise((done) => setTimeout(() => done(true), 1100))', { what: 'a second asleep' });
+    assert.equal(await p.eval('A.t'), t0, 'the clock stands still while the figure sleeps');
+    const w0 = await p.eval('(window.scrollTo(0, 0), performance.now())');
     await p.waitFor('A.asleep === false && A.raf !== 0', { what: 'figure A to wake' });
     await twoFrames(p);
-    assert.ok(await p.eval('A.t') - t0 <= 0.2 + 1e-9, 'it carries on from the moment it stopped at');
+    const [tA, wA] = await p.eval('[A.t, performance.now()]');
+    assert.ok(tA - t0 <= (wA - w0) / 1000 + 0.05, `it carries on from the moment it stopped at (its clock moved ${(tA - t0).toFixed(2)} s in the ${((wA - w0) / 1000).toFixed(2)} s since it was scrolled back)`);
     // a hidden tab, as the page sees it
     await p.eval(`(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); return true; })()`);
     await twoFrames(p);
     assert.deepEqual(await p.eval('[A.asleep, A.raf, B.asleep]'), [true, 0, true]);
     const t1 = await p.eval('A.t');
-    await p.eval(`(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); return true; })()`);
+    await p.waitFor('new Promise((done) => setTimeout(() => done(true), 600))', { what: 'a while hidden' });
+    const w1 = await p.eval(`(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); return performance.now(); })()`);
     assert.deepEqual(await p.eval('[A.asleep, A.raf !== 0]'), [false, true]);
     await twoFrames(p);
-    assert.ok(await p.eval('A.t') - t1 <= 0.2 + 1e-9);
+    const [tB, wB] = await p.eval('[A.t, performance.now()]');
+    assert.ok(tB - t1 <= (wB - w1) / 1000 + 0.05, `the time spent hidden is not added to the clock (it moved ${(tB - t1).toFixed(2)} s in ${((wB - w1) / 1000).toFixed(2)} s visible)`);
     noErrors(p, 'sleep');
   } finally { await p.close(); }
 });

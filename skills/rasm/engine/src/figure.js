@@ -6,7 +6,7 @@ import { Pipeline, LAYER } from './render.js';
 import { sharedLineUniforms, TONE } from './lines.js';
 import { sharedFillUniforms } from './fills.js';
 import { Part, createKit, PATTERN_ID, closest } from './kit.js';
-import { resolveLook, STYLE_NAMES, DEFAULT_ACCENT, hex, toHex } from './styles.js';
+import { resolveLook, STYLE_NAMES, DEFAULT_ACCENT, hex, toHex, mix } from './styles.js';
 import { States, introPose, ramp, pulse, clamp, lerp, EASE } from './anim.js';
 import { attachPointer, watchVisibility, ORBIT } from './interact.js';
 import * as S2 from './shapes.js';
@@ -564,6 +564,10 @@ export class Figure {
         glow = true;
       } else if (mode === 'plate') flat(look.plate);
       else if (mode === 'ink') flat(look.inkFill || look.tones.contour.color);
+      // 'shade' is dark in every theme (a tyre, an opening, dark glass). On a light page that is the ink colour.
+      // On a dark page ink is nearly white, which would turn a hollow into a highlight: there it is a graphite,
+      // a third of the way from the plate to the ink.
+      else if (mode === 'shade') { const ink = look.inkFill || look.tones.contour.color; flat(look.theme === 'dark' ? mix(look.plate, ink, 0.3) : ink); }
       else if (typeof mode === 'string' && mode[0] === '#') flat(hex(mode));
       else if (look.fill.shade) ramp(look.fill.ramp);
       else flat(look.plate);

@@ -147,3 +147,28 @@ test('pose(t) places the parts for a moment without drawing it', { skip }, async
     assert.ok(diffCount(before, await shot(s), 24) > 500, 'seek() draws the posed moment');
   });
 });
+
+test("fillWith('shade') is dark in every theme, where 'ink' follows the lines", { skip }, async () => {
+  // Three trials painted an opening, dark glass or a tyre with 'ink' and got a white patch on dark pages.
+  const src = `export default { id: 'shade', style: 'spot', intro: 'none', hero: false, stage: false,
+  build(k) {
+    k.box(2, 2, 0.4).at(-1.5, 0, 0).name('ink').fillWith('ink');
+    k.box(2, 2, 0.4).at(1.5, 0, 0).name('shade').fillWith('shade');
+  },
+};\n`;
+  const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  await withFigure(src, async (s) => {
+    const read = async (theme) => {
+      await load(s, { t: 0, stage: 0, theme });
+      const img = await shot(s);
+      const top = async (name) => px(img, ...(await s.fig(`(() => { const b = f.named.get('${name}').bounds(); return f.project((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]); })()`)));
+      return { ink: await top('ink'), shade: await top('shade'), plate: px(img, 4, 4) };
+    };
+    const light = await read('light'), dark = await read('dark');
+    assert.ok(dist(light.ink, light.shade) < 6, `on a light page the two are the same dark fill: rgb(${light.ink}) and rgb(${light.shade})`);
+    assert.ok(lum(light.shade) < lum(light.plate) - 100, 'on a light page the shade is far darker than the page');
+    assert.ok(lum(dark.ink) > 170, `on a dark page 'ink' is light, as the lines are: rgb(${dark.ink})`);
+    assert.ok(lum(dark.shade) < 110, `on a dark page 'shade' stays dark: rgb(${dark.shade})`);
+    assert.ok(dist(dark.shade, dark.plate) > 30, `... and can still be told from the page: rgb(${dark.shade}) on rgb(${dark.plate})`);
+  });
+});

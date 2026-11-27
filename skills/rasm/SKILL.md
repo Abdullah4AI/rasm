@@ -136,7 +136,8 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
   simply be pushed into the kettle. Overlap clearly (a few percent of the part's size) or leave a clear gap:
   surfaces that almost touch speckle. In a vessel with an open mouth, stop the spout at the wall or it shows inside.
 - **Identity and look**: `.name('lid')`, `.hero()`, `.accent()`, `.tone('detail')`, `.dash()`, `.ghost()`,
-  `.fillWith('plate' | 'none' | 'ink' | 'accent')`. Leave colour to the style: a figure made well works in all nine
+  `.fillWith('plate' | 'none' | 'ink' | 'shade' | 'accent')` (`'shade'`: dark in every theme, for tyres, openings
+  and dark glass). Leave colour to the style: a figure made well works in all nine
   (`references/styles.md`).
 - **Motion in `update`**: `.offset(dx, dy, dz)`, `.turn(rx, ry, rz)`, `.grow(s)`, `.alpha(a)` (a fading part lets
   what is behind it show through in step), `.draw(p)`;

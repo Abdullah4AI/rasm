@@ -296,6 +296,9 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
   let version = { product: '', userAgent: '' };
   try { version = await send('Browser.getVersion'); } catch { /* old browser: carry on without it */ }
 
+  // Whether this browser draws WebGL in software (found out with the first page): then everything that touches a
+  // picture is several times slower, and deadlines that nobody named allow for it. See page.patience.
+  let software = null;
   let closing = null;
   /** Close the browser, kill it if it lingers and remove its profile. Safe to call twice. */
   function close() {
@@ -324,6 +327,7 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
       requests: [],     // every URL the page asked for
       size: { width, height, dpr },
       evalTimeout: 20000, // how long eval() waits for the page before calling it stuck
+      patience: 1,        // 4 where the browser draws in software: multiply your own deadlines by it
     };
     const urls = new Map();
     const waiters = new Set();
@@ -372,7 +376,7 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
         { name: 'prefers-reduced-motion', value: r ? 'reduce' : 'no-preference' },
       ] });
     };
-    page.goto = async (url, { timeout: ms = 20000 } = {}) => {
+    page.goto = async (url, { timeout: ms = 20000 * page.patience } = {}) => {
       const loaded = waitEvent('Page.loadEventFired', ms);
       loaded.catch(() => {});
       const res = await S('Page.navigate', { url }, ms);
@@ -393,7 +397,7 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
       return res.result.value;
     };
     /** Poll a predicate expression until it is truthy. The deadline covers the evaluations too. */
-    page.waitFor = async (expression, { timeout: ms = 15000, interval = 40, what = expression } = {}) => {
+    page.waitFor = async (expression, { timeout: ms = 15000 * page.patience, interval = 40, what = expression } = {}) => {
       const end = Date.now() + ms;
       for (;;) {
         const left = end - Date.now();
@@ -437,6 +441,8 @@ export async function launch({ headless = true, args = [], timeout = 20000, netw
 
     await page.setViewport(width, height, dpr);
     await page.setMedia({ dark, reducedMotion });
+    if (software === null) software = isSoftwareRenderer(await page.webgl().catch(() => null));
+    if (software) { page.patience = 4; page.evalTimeout *= 4; }
     return page;
   }
 

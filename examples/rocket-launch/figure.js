@@ -55,7 +55,7 @@ export default {
     const fins = [0, 1, 2, 3].map((i) => k.prism(finShape, 0.09, { axis: 'y' }).rot(0, 0, 90 * i).name('fin-' + i).hero('rocket').pattern(false));
     // a porthole on the side that faces the camera (half-way between the two front fins)
     const port = k.cylinder(0.25, 0.1, { axis: 'y', seg: 32 }).at(0, -0.59, 2.75).name('port').hero('rocket').pattern(false);
-    const glass = k.cylinder(0.16, 0.1, { axis: 'y', seg: 28 }).at(0, -0.62, 2.75).name('glass').fillWith('ink').pattern(false);
+    const glass = k.cylinder(0.16, 0.1, { axis: 'y', seg: 28 }).at(0, -0.62, 2.75).name('glass').fillWith('shade').pattern(false);
     const porthole = k.group(port, glass).rot(0, 0, 45).name('porthole');
 
     // the flame: an accent outline round a white-hot core. Its origin is at the nozzle exit, so it grows downward

@@ -174,7 +174,7 @@ is, in the same parent; move it from there. A copy of a hero is a hero with the 
 | `.dash(d = 6, gap)` | dashed lines, lengths in CSS px (the gap defaults to 0.8 of the dash); `.dash(0)` makes them solid again |
 | `.weight(s)` | line width multiplier, a number above 0 |
 | `.ghost()` | lines only: no faces, hides nothing (glass, a cage, a guide) |
-| `.fillWith(mode)` | `'auto'` (style decides) `'plate'` `'none'` `'ink'` `'accent'` or `'#rrggbb'`. Anything else (`'red'`, a misspelt mode, a colour without `#`) throws |
+| `.fillWith(mode)` | `'auto'` (style decides) `'plate'` `'none'` `'ink'` `'shade'` `'accent'` or `'#rrggbb'`. `'ink'` is the line colour, so it is dark on a light page and light on a dark one; `'shade'` stays dark on both (a tyre, the inside of an opening, dark glass). Anything else (`'red'`, a misspelt mode, a colour without `#`) throws |
 | `.pattern(false or { ... })` | wall print (`bits`) or hatching (`sketch`) for this part; options in styles.md. An unknown setting or type throws |
 | `.intro(type or { type, delay, dur, from, dist })` | this part (with its children) enters its own way |
 | `.hide()` | not there at rest: invisible, hides nothing, cannot be hit. `update` shows it by calling `.alpha(a)` on it, for example `lamp.alpha(f.on('button'))`; in a frame without that call it stays hidden. Hiding a group hides its children |

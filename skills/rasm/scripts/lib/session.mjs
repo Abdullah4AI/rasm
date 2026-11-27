@@ -67,11 +67,12 @@ export async function openSession(target, { width = 900, height = 675, dpr = 1, 
         errors: [...page.errors], failed: [...page.failed], requests: [...page.requests], ...extra,
       });
       try {
-        await page.goto(`${server.url}/__harness/index.html?${q}`, { timeout: loadTimeout });
-        await page.waitFor('window.__harness && window.__harness.state !== "loading"', { timeout: loadTimeout, what: 'the figure to load' });
+        // (a browser that draws in software gets four times as long: page.patience)
+        await page.goto(`${server.url}/__harness/index.html?${q}`, { timeout: loadTimeout * page.patience });
+        await page.waitFor('window.__harness && window.__harness.state !== "loading"', { timeout: loadTimeout * page.patience, what: 'the figure to load' });
       } catch (e) {
         if (!/Timed out|did not answer/.test(e.message)) throw e;
-        return result({ state: 'error', error: `The figure did not finish loading within ${loadTimeout / 1000} s.` }, { hung: true });
+        return result({ state: 'error', error: `The figure did not finish loading within ${(loadTimeout * page.patience) / 1000} s.` }, { hung: true });
       }
       return result(await page.eval('window.__harness'));
     },

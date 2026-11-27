@@ -255,13 +255,14 @@ export class Part {
 
   /**
    * What the faces are painted with: 'auto' (the style decides), 'plate', 'none' (see-through, hides nothing),
-   * 'ink' (solid dark), 'accent', or a '#rrggbb' colour.
+   * 'ink' (the line colour: dark on a light page, light on a dark one), 'shade' (dark on both: a tyre, an
+   * opening, dark glass), 'accent', or a '#rrggbb' colour.
    */
   fillWith(mode) {
     this.made('fillWith');
     if (!FILLS.includes(mode) && !(typeof mode === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(mode))) {
       const near = typeof mode === 'string' ? closest(mode, FILLS) : null;
-      throw new Error(`rasm: fillWith(${typeof mode === 'string' ? JSON.stringify(mode) : say(mode)}) is not a fill.${near ? ` Did you mean '${near}'?` : ''} Fills: 'auto' (the style decides), 'plate', 'none', 'ink', 'accent', or one fixed colour written '#rrggbb'.`);
+      throw new Error(`rasm: fillWith(${typeof mode === 'string' ? JSON.stringify(mode) : say(mode)}) is not a fill.${near ? ` Did you mean '${near}'?` : ''} Fills: 'auto' (the style decides), 'plate', 'none', 'ink', 'shade', 'accent', or one fixed colour written '#rrggbb'.`);
     }
     if (mode === 'none') this.noFaces('fillWith(\'none\')');
     this.fillMode = mode; this.occlude = mode !== 'none';
@@ -559,7 +560,7 @@ function numberHint(v) {
 }
 
 const NAME = /^[a-z][a-z0-9-]*$/i;
-const FILLS = ['auto', 'plate', 'none', 'ink', 'accent'];
+const FILLS = ['auto', 'plate', 'none', 'ink', 'shade', 'accent'];
 const PLANES = ['xy', 'xz', 'yz'];
 const PATTERN_KEYS = ['type', 'band', 'cell', 'density', 'cells', 'edge', 'alpha', 'spacing', 'angle', 'width', 'jitter'];
 

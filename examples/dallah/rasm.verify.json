@@ -1,9 +1,9 @@
 {
   "figure": "dallah",
-  "source": "sha256:1415fcf82c3100c6d91391cb6b92934731f6b319504bdec283bf8900c114588f",
+  "source": "sha256:fc50b6730dbe00dbd76f83a5c5add74a169621c14456178ebdf10bab72069bcb",
   "verifier": "0.2.0",
   "engine": "0.1.0",
-  "when": "2026-11-27T22:16:48.756Z",
+  "when": "2026-11-27T23:11:26.937Z",
   "result": "pass",
   "counts": {
     "pass": 39,

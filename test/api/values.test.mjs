@@ -9,8 +9,8 @@ import { nodeKit, thrown } from './helpers.mjs';
 test('fillWith takes its five modes or a #colour, and nothing else', () => {
   const { k } = nodeKit();
   const b = () => k.box(1, 1, 1);
-  for (const mode of ['auto', 'plate', 'none', 'ink', 'accent', '#7c3aed', '#F80']) assert.equal(thrown(() => b().fillWith(mode)), null, mode);
-  assert.match(thrown(() => b().fillWith('red')), /^rasm: fillWith\("red"\) is not a fill\. Fills: 'auto' \(the style decides\), 'plate', 'none', 'ink', 'accent', or one fixed colour written '#rrggbb'\./);
+  for (const mode of ['auto', 'plate', 'none', 'ink', 'shade', 'accent', '#7c3aed', '#F80']) assert.equal(thrown(() => b().fillWith(mode)), null, mode);
+  assert.match(thrown(() => b().fillWith('red')), /^rasm: fillWith\("red"\) is not a fill\. Fills: 'auto' \(the style decides\), 'plate', 'none', 'ink', 'shade', 'accent', or one fixed colour written '#rrggbb'\./);
   assert.match(thrown(() => b().fillWith('acent')), /^rasm: fillWith\("acent"\) is not a fill\. Did you mean 'accent'\?/);
   assert.match(thrown(() => b().fillWith('#12')), /^rasm: fillWith\("#12"\) is not a fill/);
   assert.match(thrown(() => b().fillWith('7c3aed')), /^rasm: fillWith\("7c3aed"\) is not a fill/, 'a colour needs its #: without it the engine would not paint it');

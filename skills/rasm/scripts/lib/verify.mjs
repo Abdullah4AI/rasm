@@ -282,7 +282,10 @@ export async function verify(target, opts = {}) {
   log('load');
   const s = await openSession(fig.file, { width: W, height: H, dpr: 1, args: opts.args, loadTimeout: LIMITS.loadMs });
   report.browser = `${s.browser.version} (${s.webgl})`;
-  s.page.evalTimeout = LIMITS.hangMs;
+  // Deadlines are for a browser with a GPU. One that draws in software (a server, a container) gets four times as
+  // long before a figure is called stuck or deaf: slow is not broken.
+  const patience = s.page.patience || 1;
+  s.page.evalTimeout = LIMITS.hangMs * patience;
   const consoleErrors = [];
   const drain = () => { for (const e of s.page.errors) if (!/favicon/.test(e) && !consoleErrors.includes(e)) consoleErrors.push(e); };
   // a load that fails is reported by the check that asked for it, so its console noise is not counted twice
@@ -698,7 +701,7 @@ export async function verify(target, opts = {}) {
         await s.page.mouse.move(8, 8);
         await s.page.mouse.move(hx, hy, { steps: 6 });
         try {
-          await s.page.waitFor(`${st(`hover:${id}`)} > 0.6`, { timeout: LIMITS.hoverMs, what: 'the hover state' });
+          await s.page.waitFor(`${st(`hover:${id}`)} > 0.6`, { timeout: LIMITS.hoverMs * patience, what: 'the hover state' });
           const cur = await s.page.eval('getComputedStyle(window.__figure.canvas).cursor');
           if (cur !== 'pointer') add('interaction.hover', 'interaction', 'fail', 'The cursor does not change over the hero', `It is "${cur}" at (${hx}, ${hy}), expected "pointer".`, 'This is engine behaviour; do not set canvas styles from the figure.', { part: id });
           else add('interaction.hover', 'interaction', 'pass', `Hover reaches "${id}" at (${Math.round(hx)}, ${Math.round(hy)}) and the cursor becomes a pointer`);
@@ -721,7 +724,7 @@ export async function verify(target, opts = {}) {
           // leave, then compare with a figure that was never touched
           await s.page.mouse.move(6, 6, { steps: 4 });
           let left = true;
-          try { await s.page.waitFor(`${st(`hover:${id}`)} < 0.15`, { timeout: LIMITS.hoverMs, what: 'hover to end' }); add('interaction.leave', 'interaction', 'pass', 'Leaving the hero ends the hover'); }
+          try { await s.page.waitFor(`${st(`hover:${id}`)} < 0.15`, { timeout: LIMITS.hoverMs * patience, what: 'hover to end' }); add('interaction.leave', 'interaction', 'pass', 'Leaving the hero ends the hover'); }
           catch (e) { if (!/Timed out/.test(e.message)) throw e; left = false; add('interaction.leave', 'interaction', 'fail', 'The hover state stays on after the pointer leaves', `The pointer moved to (6, 6) but hover:${id} did not fall within ${LIMITS.hoverMs} ms.`, 'Engine behaviour; report it.', { part: id }); }
           const tL = await clock();
           const tR = tL + LIMITS.settleSeconds;
@@ -749,10 +752,10 @@ export async function verify(target, opts = {}) {
             const fresh = await s.page.eval(PROBE_HERO(id, W, H));
             if (fresh.point) [hx, hy] = fresh.point.map((v) => Math.round(v * 10) / 10);
             await s.page.mouse.move(hx, hy, { steps: 4 });
-            await s.page.waitFor(`${st(`hover:${id}`)} > 0.6`, { timeout: LIMITS.hoverMs, what: 'the hover state' }).catch(() => {});
+            await s.page.waitFor(`${st(`hover:${id}`)} > 0.6`, { timeout: LIMITS.hoverMs * patience, what: 'the hover state' }).catch(() => {});
             await s.page.mouse.click(hx, hy);
             try {
-              await s.page.waitFor(`${st(`clicks:${id}`)} >= 1`, { timeout: LIMITS.hoverMs, what: 'the click' });
+              await s.page.waitFor(`${st(`clicks:${id}`)} >= 1`, { timeout: LIMITS.hoverMs * patience, what: 'the click' });
               const tC = (await clock()) + 0.45;
               const aC = await shotAt(tC);
               await keep('click', `click ${id}`, aC);
@@ -828,7 +831,7 @@ export async function verify(target, opts = {}) {
             add('interaction.drag', 'interaction', 'fail', `"${df.worst.name}" ${d.cut ? 'leaves' : 'touches the edge of'} the frame when the camera is turned`, `A drag turned the camera ${(az1 - az0).toFixed(0)} degrees. ${d.detail}`, 'A visitor can turn the camera about 38 degrees either way. Raise `fit.pad` so the turned view still fits.', d.extra);
           } else add('interaction.drag', 'interaction', 'pass', `Dragging turns the camera (${(az1 - az0).toFixed(0)} degrees) and the figure stays in frame`);
           const half = Math.abs(az1 - az0) / 2;
-          try { await s.page.waitFor(`Math.abs(window.__figure.inspect().camera.azimuth - (${az0})) < ${half}`, { timeout: LIMITS.restoreMs, interval: 80, what: 'the camera to ease back' }); add('interaction.restore', 'interaction', 'pass', 'The camera eases back towards rest'); }
+          try { await s.page.waitFor(`Math.abs(window.__figure.inspect().camera.azimuth - (${az0})) < ${half}`, { timeout: LIMITS.restoreMs * patience, interval: 80, what: 'the camera to ease back' }); add('interaction.restore', 'interaction', 'pass', 'The camera eases back towards rest'); }
           catch (e) { if (!/Timed out/.test(e.message)) throw e; add('interaction.restore', 'interaction', 'fail', 'The camera does not return to its rest view', `Still more than ${half.toFixed(0)} degrees away after ${LIMITS.restoreMs} ms.`, 'Engine behaviour; report it.'); }
         }
 

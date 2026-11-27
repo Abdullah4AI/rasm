@@ -89,7 +89,7 @@ export default {
       ...skin.filter(([, z]) => z > C1 + 0.02),
       [1.22, TOP], [1.08, TOP], [1.0, TOP - 0.22], [0, TOP - 0.22]], { seg: 64 }).name('body'));
     const onBody = (deg, z) => { const r = radiusAt(wall, z) + 0.01; return [r * Math.cos(rad(deg)), r * Math.sin(rad(deg)), z]; };   // a hair in front of the surface
-    keep(k.face(k.circle(0.99, 48)).at(0, 0, TOP - 0.216).fillWith('ink').name('coffee'));    // the coffee, seen when the lid is open
+    keep(k.face(k.circle(0.99, 48)).at(0, 0, TOP - 0.216).fillWith('shade').name('coffee'));    // the coffee, seen when the lid is open
 
     // a zigzag engraved between the rings, as one panel on the front and one on the back, with plain metal under
     // the spout and under the handle. At rest the front panel stops short of the outline, the way a pen drawing does
@@ -121,7 +121,7 @@ export default {
     const WF = 0.96 * W, TOPF = H / 2 - 0.14, LOWF = H / 2 - DIP - 0.06, fill = [[-WF, TOPF], [WF, TOPF]];
     for (let j = 1; j < 12; j++) { const x = WF - (2 * WF * j) / 12; fill.push([x, LOWF + (TOPF - LOWF) * (x / WF) ** 2]); }
     keep(k.sweep(k.poly(fill), beakLine, { smooth: false, scale: (t) => taper(t) * (1 - 0.5 * step(t, 0.9, 0.99)) })
-      .fillWith('ink').name('spout-channel'));
+      .fillWith('shade').name('spout-channel'));
 
     // handle: a round bar that leaves the neck well below the lid, arches out and comes down to the widest part
     // of the bell. Both ends run into the body
