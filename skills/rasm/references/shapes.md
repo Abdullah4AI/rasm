@@ -278,7 +278,9 @@ retro-terminal example).
   of another face's edge, list it in that face too, or the solid has a crack (`verify` reports open edges).
 - **`k.path` keeps one outline.** Extra outlines in the data (the dot of an "i") are dropped; `k.paths` returns
   them all. Path data is filled, never stroked: an open path is closed for you.
-- **Outlines must not cross themselves, and holes must lie inside the outline, apart from each other.** The error
-  names the place where two edges cross.
+- **Outlines must not cross or touch themselves, and holes must lie inside the outline, apart from each other.**
+  Touching counts: a hole flush with the edge, two holes that kiss, a corner resting on another edge, or the same
+  hole added twice is refused, and the error names the place. A notch or a slot open at the edge is not a hole: draw
+  it into the outline with `k.poly`.
 - **Curved things cost triangles.** A default sphere is about 2,200 triangles and a default torus 2,560. For small
   or repeated parts pass a lower `seg` (12 to 24). `verify` fails a figure above 400,000 triangles.

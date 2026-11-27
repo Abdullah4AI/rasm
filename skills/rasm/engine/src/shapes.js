@@ -262,11 +262,74 @@ export function findCrossing(loops) {
   return null;
 }
 
+/** Distance from the point p to the segment a-b. */
+export function pointSegment(p, a, b) {
+  const vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - vx * t, p[1] - a[1] - vy * t);
+}
+
+/**
+ * How close two points of these loops must be to count as one place: a billionth of the size of the loops,
+ * and never less than the rounding of their coordinates (which matters for a shape far from the origin).
+ */
+export function touchTol(loops) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, far = 0;
+  for (const l of loops) for (const [x, y] of l) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+    far = Math.max(far, Math.abs(x), Math.abs(y));
+  }
+  if (minX === Infinity) return 0;
+  return 1e-9 * Math.hypot(maxX - minX, maxY - minY) + 2e-15 * far;
+}
+
+/** A loop without the points that lie within eps of the one kept before them (or of the first, at the end). */
+function thinned(loop, eps) {
+  const out = [];
+  for (const p of loop) { const last = out[out.length - 1]; if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > eps) out.push(p); }
+  while (out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) <= eps) out.pop();
+  return out;
+}
+
+/**
+ * Look for a place where loops touch without crossing: a corner that lies on an edge it is not an end of.
+ * That covers a corner on another corner, two edges that run along each other, and an outline that doubles back
+ * along itself. `eps` is how near counts as touching. Returns null, or { loopA, loopB, at: [x, y] } for the first
+ * touch found (the corner of loop B that lies on loop A). findCrossing() finds the edges that cross.
+ */
+export function findTouch(loops, eps = touchTol(loops)) {
+  const edges = [];
+  loops.forEach((raw, li) => {
+    // points nearer than eps are one point here, so a run of very short edges is not taken for a fold
+    const loop = thinned(raw, eps), n = loop.length;
+    if (n < 3) return;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, a = loop[i], b = loop[j];
+      edges.push({ a, b, li, i, j, minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]), minY: Math.min(a[1], b[1]), maxY: Math.max(a[1], b[1]) });
+    }
+  });
+  edges.sort((p, q) => p.minX - q.minX);
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    for (let j = i + 1; j < edges.length && edges[j].minX <= e.maxX + eps; j++) {
+      const f = edges[j];
+      if (f.minY > e.maxY + eps || f.maxY < e.minY - eps) continue;
+      const same = e.li === f.li;
+      // each end of one edge against the other edge, except an end the two edges share
+      for (const [p, pi, g, h] of [[f.a, f.i, e, f], [f.b, f.j, e, f], [e.a, e.i, f, e], [e.b, e.j, f, e]]) {
+        if (same && (pi === g.i || pi === g.j)) continue;
+        if (pointSegment(p, g.a, g.b) <= eps) return { loopA: g.li, loopB: h.li, at: [p[0], p[1]] };
+      }
+    }
+  }
+  return null;
+}
+
 const checked = new WeakSet();
 
 /**
- * Throw a helpful error if a shape cannot be filled: its outline crosses itself, a hole crosses the outline or
- * another hole, or a hole lies outside the outline. Solids call this once per shape.
+ * Throw a helpful error if a shape cannot be filled: its outline crosses or touches itself, a hole crosses or
+ * touches the outline or another hole, or a hole lies outside the outline. Solids call this once per shape.
  */
 export function checkShape(shape, who = 'this solid') {
   if (checked.has(shape)) return shape;
@@ -277,6 +340,16 @@ export function checkShape(shape, who = 'this solid') {
     if (hit.loopA === 0 || hit.loopB === 0) throw new Error(`rasm: ${who} cannot be built because a hole crosses the outline of its shape near ${at(hit.at)}. Move the hole inside the outline or make it smaller.`);
     if (hit.loopA === hit.loopB) throw new Error(`rasm: ${who} cannot be built because the outline of a hole crosses itself near ${at(hit.at)}.`);
     throw new Error(`rasm: ${who} cannot be built because two holes of its shape overlap near ${at(hit.at)}. Move them apart or join them into one hole.`);
+  }
+  // Loops that only touch (a hole flush with the edge, two holes that kiss, a corner resting on another edge) leave
+  // no material between them there: the walls would share an edge or a corner and the solid would not close.
+  const touch = findTouch(shape.loops);
+  if (touch) {
+    const { loopA, loopB } = touch;
+    if (loopA === 0 && loopB === 0) throw new Error(`rasm: ${who} cannot be built because the outline of its shape touches itself near ${at(touch.at)}: a corner lies on another edge, or the outline runs back along itself. Move that corner clear of the edge, or build the two sides as separate shapes.`);
+    if (loopA === 0 || loopB === 0) throw new Error(`rasm: ${who} cannot be built because a hole touches the outline of its shape near ${at(touch.at)}. A hole needs material all round it: move it inside, or, to cut a notch out of the edge, put the notch in the outline itself (k.poly).`);
+    if (loopA === loopB) throw new Error(`rasm: ${who} cannot be built because the outline of a hole touches itself near ${at(touch.at)}: a corner lies on another edge, or the hole runs back along itself.`);
+    throw new Error(`rasm: ${who} cannot be built because two holes of its shape touch near ${at(touch.at)} (or the same hole is there twice). Move them apart, or make them one hole.`);
   }
   shape.holes.forEach((h, i) => {
     if (!pointInLoop(h[0], shape.outer)) throw new Error(`rasm: ${who} cannot be built because a hole of its shape lies outside the outline (near ${at(h[0])}). Check the x and y passed to hole().`);
