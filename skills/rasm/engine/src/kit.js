@@ -50,6 +50,8 @@ export class Part {
     this.pos = [0, 0, 0]; this.rotation = [0, 0, 0]; this.scl = [1, 1, 1]; this.piv = [0, 0, 0];
     this.stood = false;            // true once on() or sit() has stood the part somewhere in the world (see add())
     this.heroId = null; this.accented = false;
+    this.heroOwn = false;          // hero() was called on this very part (it is in fig.heroes)
+    this.heroCarried = false;      // the hero id and the accent come from a hero group this part is in
     this.fillMode = opts.stroke ? 'none' : 'auto';
     this.toneForce = opts.tone || null;
     this.dashes = opts.dash || null;
@@ -195,28 +197,47 @@ export class Part {
 
   /**
    * Make this the hero: it takes the accent look and answers hover and click. Parts sharing a hero id act as one.
+   * On a group, every part in the group becomes the hero, whether it was added before or after this call.
+   * The pointer hits faces, so the hero itself must be a solid that has them: a stroke or a ghost is refused. Lines
+   * and glass become part of a hero by being in a hero group together with a solid.
    * @param {string} [id] defaults to the part's name
    */
   hero(id) {
     this.made('hero');
     const hid = id || this.id;
-    if (!hid) throw new Error('rasm: hero() needs an id, or name the part first.');
-    this.heroId = hid; this.accented = true;
+    if (!hid) throw new Error('rasm: hero() needs an id, or name the part first: .name("lid").hero().');
+    if (this.kind === 'stroke') throw new Error(`rasm: ${this.label()} is a stroke (lines only), so it cannot be the hero: the pointer hits faces, and a stroke has none. Make it a solid (k.face(shape) is a flat one, with the same outline), or put it in a group with a solid and call .hero() on the group.`);
+    if (this.kind === 'solid' && this.fillMode === 'none') throw new Error(`rasm: ${this.label()} has no faces (ghost() or fillWith('none')), so it cannot be the hero: the pointer hits faces. Keep its faces, or put it in a group with a solid and call .hero() on the group.`);
+    this.heroId = hid; this.accented = true; this.heroOwn = true; this.heroCarried = false;
     if (!this.fig.heroes.has(hid)) this.fig.heroes.set(hid, []);
     if (!this.fig.heroes.get(hid).includes(this)) this.fig.heroes.get(hid).push(this);
+    if (this.kind === 'group') for (const c of this.children) c.carryHero(hid);
     return this;
   }
 
+  /** Take the hero id and the accent look of the hero group this part is in (or give them back: id null). */
+  carryHero(id) {
+    if (this.heroOwn) return;                        // a hero of its own, with everything in it, stays what it is
+    if (!id && !this.heroCarried) return;
+    this.heroId = id; this.heroCarried = !!id;
+    if (!this.accentOff) this.accented = !!id;
+    for (const c of this.children) c.carryHero(id);
+  }
+
   /** Give the part the accent look without making it interactive (a cursor block, a status light). */
-  accent(on = true) { this.made('accent'); this.accented = on; return this; }
+  accent(on = true) { this.made('accent'); this.accented = !!on; this.accentOff = !on; return this; }
 
   /**
    * What the faces are painted with: 'auto' (the style decides), 'plate', 'none' (see-through, hides nothing),
    * 'ink' (solid dark), 'accent', or a '#rrggbb' colour.
    */
-  fillWith(mode) { this.made('fillWith'); this.fillMode = mode; if (mode === 'none') this.occlude = false; return this; }
+  fillWith(mode) { this.made('fillWith'); if (mode === 'none') this.noFaces('fillWith(\'none\')'); this.fillMode = mode; if (mode === 'none') this.occlude = false; return this; }
   /** Lines only: no faces, so the part hides nothing behind it. */
-  ghost() { this.made('ghost'); this.fillMode = 'none'; this.occlude = false; return this; }
+  ghost() { this.made('ghost'); this.noFaces('ghost()'); this.fillMode = 'none'; this.occlude = false; return this; }
+  /** A hero keeps its faces: they are what the pointer hits. */
+  noFaces(call) {
+    if (this.heroOwn && this.kind === 'solid') throw new Error(`rasm: ${this.label()} is the hero, so ${call} is refused: it would take away the faces, and the pointer hits faces. Keep its faces, or make a group of this part and a solid and call .hero() on the group.`);
+  }
   /** Force every line of the part to one tone: contour, crease, detail, guide, accent or ink. */
   tone(name) {
     this.made('tone');
@@ -267,6 +288,8 @@ export class Part {
       if (k.parent) { k.parent.children.splice(k.parent.children.indexOf(k), 1); k.node.removeFromParent(); }
       k.parent = this; this.children.push(k); this.body.add(k.node);
       if (place) k.setWorldMatrix(place);
+      // a part that joins a hero group becomes the hero with it; one that leaves gives the look back
+      k.carryHero(this.heroCarried || (this.heroOwn && this.kind === 'group') ? this.heroId : null);
     }
     return this;
   }
@@ -316,10 +339,14 @@ export class Part {
     return this.sync();
   }
 
-  /** A copy with the same shape and look (not the children), free to place elsewhere. */
+  /**
+   * A copy with the same shape and look (not the children). It starts where the original is, in the same parent, and
+   * is free to move from there. A copy of a hero is a hero too, with the same id: the copies act as one hero.
+   */
   clone() {
     this.made('clone');
     const p = new Part(this.fig, null);
+    if (this.parent && this.parent !== this.fig.root) this.parent.add(p);
     p.kind = this.kind; p.crease = this.crease; p.decal = this.decal;
     if (this.fill) {
       const mat = fillMaterial(this.fig.fillUniforms);
@@ -341,7 +368,10 @@ export class Part {
     p.localPoints = this.localPoints; p.stats = { ...this.stats }; p.zRange = this.zRange; p.rimStart = this.rimStart;
     p.pos = [...this.pos]; p.rotation = [...this.rotation]; p.scl = [...this.scl]; p.piv = [...this.piv]; p.stood = this.stood;
     p.fillMode = this.fillMode; p.toneForce = this.toneForce; p.dashes = this.dashes; p.widthScale = this.widthScale;
-    p.patternOpt = this.patternOpt; p.occlude = this.occlude; p.accented = this.accented; p.fadeRadius = this.fadeRadius;
+    p.patternOpt = this.patternOpt; p.occlude = this.occlude; p.accented = this.accented; p.accentOff = this.accentOff; p.fadeRadius = this.fadeRadius;
+    p.introOpt = this.introOpt ? { ...this.introOpt } : null; p.hidden = this.hidden;
+    // the copy of a hero joins its family (a copy that sits in the same hero group already carries the id)
+    if (this.heroId && !p.heroCarried && p.fill && p.fillMode !== 'none') p.hero(this.heroId);
     return p.sync();
   }
 

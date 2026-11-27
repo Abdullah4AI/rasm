@@ -105,14 +105,15 @@ way a part ends up at twice its height. Use `.on()`, or count from the parent's 
 
 `k.grid(nx, ny, dx, dy, (i, j, x, y) => part)` makes a centred grid; each returned part is moved to its cell.
 `k.ringOf(n, (i, angle) => part)` collects parts you place around the vertical axis.
-`part.clone()` copies shape and look (not children) so repeats share geometry.
+`part.clone()` copies shape and look (not children) so repeats share geometry. The copy starts where the original
+is, in the same parent; move it from there. A copy of a hero is a hero with the same id, so the copies act as one.
 
 ### Identity and look (build time)
 
 | Call | Does |
 |---|---|
 | `.name('lid')` | unique name; appears in reports and as `f.parts.lid` |
-| `.hero(id = name)` | the part takes the accent look and answers the pointer. Parts sharing an id act as one hero |
+| `.hero(id = name)` | the part takes the accent look and answers the pointer. Parts sharing an id act as one hero. On a group, every part in it becomes the hero (added before or after the call). The pointer hits faces, so the hero must be a solid that has them: on a stroke or a ghost `.hero()` throws; to make lines or glass part of a hero, group them with a solid and make the group the hero |
 | `.accent()` | accent look without interaction (a status light, a caret) |
 | `.tone(t)` | force every line to one tone: `contour` `crease` `detail` `guide` `accent` `ink` |
 | `.dash(d = 6, gap)` | dashed lines, lengths in CSS px |

@@ -115,7 +115,9 @@ const PROBE_HERO = (id, W, H, n = 17) => `(() => { const f = window.__figure; co
   } catch { cover = null; }
   let hidden = null;
   try { hidden = (f.heroes.get(id) || []).every((p) => !(p.effAlpha > 0.5)); } catch { hidden = null; }
-  if (!hits) return { box: b, hits, cells: n * n, point: null, cover, hidden };
+  let faces = null;   // does any part of the hero have faces? (the pointer hits faces: a stroke or a ghost has none)
+  try { const has = (p) => (!!p.fill && p.fillMode !== 'none') || (p.children || []).some(has); faces = (f.heroes.get(id) || []).some(has); } catch { faces = null; }
+  if (!hits) return { box: b, hits, cells: n * n, point: null, cover, hidden, faces };
   let best = -1, at = 0, far = Infinity;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { if (!hit[j * n + i]) continue;
     let d = 1; grow: for (; d <= n; d++) for (let v = -d; v <= d; v++) for (let u = -d; u <= d; u++) {
@@ -372,11 +374,13 @@ export async function verify(target, opts = {}) {
       const bw = p.box[2] - p.box[0], bh = p.box[3] - p.box[1];
       if (!p.point) {
         const why = p.outside ? 'It lies outside the frame.'
-          : p.hidden ? 'It is hidden (hide(), alpha below 0.5 or a parent that is hidden), so the pointer passes through it.'
-            : p.cover ? `It is completely covered by "${p.cover}": none of ${p.cells} sample points on it reaches the hero.`
-              : `None of ${p.cells} sample points on it reaches the hero: it is covered by other parts, or it has no faces to hit (ghost() or fillWith("none")).`;
+          : p.faces === false ? 'It has no faces: every part of it is a stroke (k.stroke, k.outline) or was made see-through with ghost() or fillWith("none"). The pointer hits faces, so it passes straight through.'
+            : p.hidden ? 'It is hidden (hide(), alpha below 0.5 or a parent that is hidden), so the pointer passes through it.'
+              : p.cover ? `It is completely covered by "${p.cover}": none of ${p.cells} sample points on it reaches the hero.`
+                : `None of ${p.cells} sample points on it reaches the hero: it is covered by other parts, or it has no faces to hit (ghost() or fillWith("none")).`;
         add('structure.hero-visible', 'structure', 'fail', `The hero "${h.id}" cannot be reached by the pointer`, `At rest (${sec(rest)}) nobody can hover or click it. ${why}`,
-          p.cover ? `Move "${h.id}" out of "${p.cover}" to where the camera sees it (the front is -y, the right side is +x, up is +z), or make another part the hero.` : 'Give the hero faces and put it where the camera sees it (the front is -y, the right side is +x, up is +z).', { t: rest, part: h.id, measured: `0 of ${p.cells} points reachable`, expected: 'a visible, clickable hero' });
+          p.faces === false && !p.outside ? `Give the hero a solid part: k.face(shape) is a flat one with the same outline as k.outline(shape). Or add a solid to the hero's group, or give a solid part the same id with .hero("${h.id}").`
+            : p.cover ? `Move "${h.id}" out of "${p.cover}" to where the camera sees it (the front is -y, the right side is +x, up is +z), or make another part the hero.` : 'Give the hero faces and put it where the camera sees it (the front is -y, the right side is +x, up is +z).', { t: rest, part: h.id, measured: `0 of ${p.cells} points reachable`, expected: 'a visible, clickable hero' });
         continue;
       }
       const big = Math.max(bw, bh);
@@ -473,9 +477,11 @@ export async function verify(target, opts = {}) {
         if (m.accent < LIMITS.accentMinPx) {
           restOk = false;
           const painted = (details || []).filter((d) => d.hero && d.fill && d.fill !== 'auto' && d.fill !== 'accent');
-          const who = painted.length ? ` The hero part ${quote(painted.map((d) => d.name))} is painted with fillWith("${painted[0].fill}"), which replaces the accent.` : ' The hero is covered, or painted over with fillWith().';
+          const who = painted.length ? ` The hero part ${quote(painted.map((d) => d.name))} is painted with fillWith("${painted[0].fill}"), which replaces the accent.`
+            : ' No part painted over was found, so the hero is probably covered by other parts at rest, or too thin for its colour to show.';
           add('frames.accent', 'frames', 'fail', 'The accent colour does not show at rest', `In ${restInfo.style} / ${restInfo.theme} only ${m.accent} pixels are in the accent hue (${restInfo.accent}); at least ${LIMITS.accentMinPx} are expected.${who}`,
-            'Leave the hero\'s fill to the style: remove fillWith() from the hero part (or use fillWith("accent")). The accent is how a visitor finds what to press.', { part: painted[0]?.name || restInfo.heroes[0].id, measured: `${m.accent} px`, expected: `at least ${LIMITS.accentMinPx} px` });
+            painted.length ? 'Leave the hero\'s fill to the style: remove fillWith() from the hero part (or use fillWith("accent")). The accent is how a visitor finds what to press.'
+              : 'Put the hero where the camera sees it (the front is -y, the right side is +x, up is +z), or make it larger. The accent is how a visitor finds what to press.', { part: painted[0]?.name || restInfo.heroes[0].id, measured: `${m.accent} px`, expected: `at least ${LIMITS.accentMinPx} px` });
         } else add('frames.accent', 'frames', 'pass', `Accent visible (${m.accent} px)`);
       }
 

@@ -38,6 +38,16 @@ The hero is the part that takes the accent and answers the pointer. `part.name('
 the hero id. **Parts that share an id act as one**: `knob.hero('lid')` puts the knob in the lid's family, so hovering
 either is one hover and `f.hover('lid')` moves both. `part.accent()` gives the look without the behaviour.
 
+- **A group can be the hero**: `k.group(panel, screen).name('lid').hero()` makes every part in the group the hero,
+  whether it was added before or after the call. Turn or move the group in `update` and the whole hero moves.
+- **A hero needs faces.** The pointer hits faces, so `.hero()` on a stroke (`k.stroke`, `k.outline`) or on a ghost
+  throws, and so does `.ghost()` on a hero. Lines and glass become part of a hero by sitting in a hero group
+  together with a solid; a flat hero is `k.face(shape)`, not `k.outline(shape)`.
+- **Children of a hero answer as the hero**: a knob added to a hero lid is one target with it. It takes the accent
+  colour too when it has the same id (`knob.hero('lid')`) or when the hero is the group that holds both.
+- **A clone of a hero is a hero with the same id**: `knob.clone().move(1, 0, 0)` gives a second knob of the same
+  family. For repeats that each answer on their own, give each its own numbered id instead.
+
 A part in front of the hero blocks the pointer, exactly as it hides the hero's lines. `fig.locate('lid')` returns a
 point in CSS px where the hero is really under the pointer (the middle of it when that is visible), or `null` when it
 is completely covered: `rasm verify` fails a figure whose hero cannot be reached.

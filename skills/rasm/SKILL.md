@@ -138,7 +138,9 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
 - If a move takes a part outside the rest silhouette (a lid swinging open, a drawer sliding out), tell the frame:
   `fit: { include: [[x, y, z]] }` with the far point.
 - Identical parts that each answer on their own (the keys of a keypad) take numbered hero ids,
-  `.hero('key-' + n)`, and count as one hero family. Parts that move together share one id.
+  `.hero('key-' + n)`, and count as one hero family. Parts that move together share one id, or sit in one group
+  that is the hero: `k.group(panel, screen).name('lid').hero()`. The hero must be a solid with faces (the pointer
+  hits faces): `.hero()` on a stroke or a ghost throws.
 
 ## What to look for on the sheet
 
