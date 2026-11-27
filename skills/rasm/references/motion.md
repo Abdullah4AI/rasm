@@ -83,6 +83,8 @@ export default {
 Called for every frame. Each frame starts again from the rest pose made in `build`, so `update` only says how this
 moment differs from rest. The frame-time calls on a part add up: `offset(dx, dy, dz)`, `turn(rx, ry, rz)` (degrees,
 about the pivot), `grow(sx, sy, sz)`, `alpha(0..1)`, `draw(0..1)`. They refuse `NaN` and `Infinity`.
+The calls that set the rest pose and the look (`at`, `move`, `on`, `sit`, `rot`, `scale`, `pivot`, `hide`, `name`,
+`hero`, `add` ...) belong to `build` and are refused here, with the name of the call to use instead.
 
 | on `f` | what it is |
 |---|---|

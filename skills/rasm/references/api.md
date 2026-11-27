@@ -139,6 +139,14 @@ which is how figures end up invisible on a dark page.
 Every frame starts again from the rest pose, so `update` must be a pure function of `f`: no counters, no variables
 that remember the last frame. That is what makes a frame reproducible for capture and verification.
 
+The two kinds of call do not mix, and the engine says so instead of doing something quietly wrong:
+
+- a build-time call inside `update` or inside an `on` handler (`.at()`, `.rot()`, `.scale()`, `.hide()`, `.name()`,
+  `.add()`, making a part ...) throws, and names the frame-time call to use: `.offset()` for `.at()` and `.move()`,
+  `.turn()` for `.rot()`, `.grow()` for `.scale()`, `.alpha()` for `.hide()`. Give the part its rest position in
+  `build` and move it from there: `caret.at(x0, y, z0)` in `build`, `caret.offset(x - x0, 0, z - z0)` in `update`;
+- a frame-time call in `build` or in a handler throws too: it would be forgotten at the next frame.
+
 ## The frame
 
 The camera frames the rest pose with 14% padding. Two things can put a part outside it:

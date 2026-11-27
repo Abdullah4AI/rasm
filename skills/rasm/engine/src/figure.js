@@ -102,7 +102,8 @@ export class Figure {
 
     const kit = createKit(this);
     this.kit = kit;
-    try { this.refs = def.build(kit) || {}; } catch (e) { this.fail(e); throw e; }
+    this.phase = 'build';   // which of the author's functions is running: parts refuse calls that do not belong there
+    try { this.refs = def.build(kit) || {}; } catch (e) { this.fail(e); throw e; } finally { this.phase = null; }
     this.userParts = this.allParts.filter((p) => p !== this.root);
     if (!this.userParts.some((p) => p.kind !== 'group')) { const e = new Error('rasm: build(k) made no parts. Create at least one solid, for example k.box(2, 2, 1).'); this.fail(e); throw e; }
 
@@ -571,7 +572,7 @@ export class Figure {
       on.push(t, { to: on.targetAt(t) > 0.5 ? 0 : 1 });
     } else throw new Error(`rasm: there is no event "${kind}". Events: hover, leave, down, up, click.`);
     const handler = this.def.on?.[kind];
-    if (handler) handler(id, st.handle());
+    if (handler) { this.phase = `on.${kind}`; try { handler(id, st.handle()); } finally { this.phase = null; } }
     if (script) return;
     st.compact(t);
     this.emit(kind, id, t, source);
@@ -645,7 +646,8 @@ export class Figure {
     };
     for (const p of this.allParts) p.resetFrame();
     if (def.update) {
-      try { def.update(f); } catch (e) { if (!this.updateFailed) { this.updateFailed = true; this.fail(e); console.error(e); } }
+      this.phase = 'update';
+      try { def.update(f); } catch (e) { if (!this.updateFailed) { this.updateFailed = true; this.fail(e); console.error(e); } } finally { this.phase = null; }
     } else {
       // default hero response: lift a little on hover, dip on press
       for (const [id, parts] of this.heroes) {

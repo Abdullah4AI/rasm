@@ -19,8 +19,29 @@ const PATTERN_ID = { digits: 1, cells: 2, hatch: 3, dots: 4, bits: 5 };
 const TONES = Object.keys(TONE);
 const v3 = new Vector3();
 
+// What to use in update(f) in place of a call that sets the rest pose (see Part.made).
+const BUILD_ONLY = {
+  at: 'move a part with .offset(dx, dy, dz), counted from the rest position it was given in build(k)',
+  move: 'move a part with .offset(dx, dy, dz), counted from the rest position it was given in build(k)',
+  on: 'move a part with .offset(dx, dy, dz), counted from the rest position it was given in build(k)',
+  sit: 'move a part with .offset(dx, dy, dz), counted from the rest position it was given in build(k)',
+  rot: 'turn a part with .turn(rx, ry, rz), which adds to the rest rotation it was given in build(k)',
+  scale: 'scale a part with .grow(s), which multiplies the rest scale it was given in build(k)',
+  pivot: 'leave the pivot alone: set it in build(k), and .turn() and .grow() use it',
+  hide: 'fade a part with .alpha(0..1); .hide() belongs in build(k), and .alpha() is what shows the part again',
+};
+// What to use in build(k) in place of a call that poses one frame (see Part.posed).
+const FRAME_ONLY = {
+  offset: 'To place the part use .at(x, y, z) or .move(dx, dy, dz).',
+  turn: 'To give the part a rest rotation use .rot(rx, ry, rz).',
+  grow: 'To give the part a rest scale use .scale(s).',
+  alpha: 'To start a part invisible use .hide(), and show it from update(f) with .alpha(a).',
+  draw: 'A part is fully drawn at rest; for a drawn entrance use .intro(\'trace\').',
+};
+
 export class Part {
   constructor(fig, geo = null, opts = {}) {
+    if (fig.phase && fig.phase !== 'build') throw new Error(`rasm: a part cannot be made inside ${fig.phase === 'update' ? 'update(f)' : `an event handler (${fig.phase})`}: it runs again and again, and every call would add another part. Make every part once, in build(k); to have one appear later, .hide() it there and show it in update(f) with .alpha(a).`);
     this.fig = fig;
     this.id = null;
     this.kind = geo ? (opts.stroke ? 'stroke' : 'solid') : 'group';
@@ -109,16 +130,17 @@ export class Part {
   // ------------------------------------------------------------ build-time: pose
 
   /** Rest position of the part's origin, in its parent's space. Solids stand on their origin. */
-  at(x = 0, y = 0, z = 0) { this.pos = [num(x, '.at() x'), num(y, '.at() y'), num(z, '.at() z')]; this.stood = false; return this.sync(); }
-  move(dx = 0, dy = 0, dz = 0) { this.pos = [this.pos[0] + dx, this.pos[1] + dy, this.pos[2] + dz]; return this.sync(); }
+  at(x = 0, y = 0, z = 0) { this.made('at'); this.pos = [num(x, '.at() x'), num(y, '.at() y'), num(z, '.at() z')]; this.stood = false; return this.sync(); }
+  move(dx = 0, dy = 0, dz = 0) { this.made('move'); this.pos = [this.pos[0] + dx, this.pos[1] + dy, this.pos[2] + dz]; return this.sync(); }
   /** Rest rotation in degrees about the x, y and z axes (applied in that order), around the pivot. */
-  rot(rx = 0, ry = 0, rz = 0) { this.rotation = [num(rx, '.rot() x'), num(ry, '.rot() y'), num(rz, '.rot() z')]; return this.sync(); }
-  scale(sx = 1, sy = sx, sz = sx) { this.scl = [sx, sy, sz]; return this.sync(); }
+  rot(rx = 0, ry = 0, rz = 0) { this.made('rot'); this.rotation = [num(rx, '.rot() x'), num(ry, '.rot() y'), num(rz, '.rot() z')]; return this.sync(); }
+  scale(sx = 1, sy = sx, sz = sx) { this.made('scale'); this.scl = [sx, sy, sz]; return this.sync(); }
   /** The point (in the part's own space) that rotation and scale happen around. Default: the origin. */
-  pivot(x = 0, y = 0, z = 0) { this.piv = [x, y, z]; return this.sync(); }
+  pivot(x = 0, y = 0, z = 0) { this.made('pivot'); this.piv = [x, y, z]; return this.sync(); }
 
   /** Lift or lower the part so its lowest point rests at world height z. */
   sit(z = 0) {
+    this.made('sit');
     const b = this.bounds();
     this.stood = true;
     return this.shiftWorld(0, 0, z - b.min[2]);
@@ -132,6 +154,7 @@ export class Part {
    * The top of the box is the highest point of `other`: exact on a flat top, too high off the middle of a dome.
    */
   on(other, dx = 0, dy = 0) {
+    this.made('on');
     if (!(other instanceof Part)) throw new Error(`rasm: .on() needs the part to stand on, as in knob.on(lid), got ${say(other)}.`);
     if (other === this) throw new Error(`rasm: .on() cannot stand ${this.label()} on itself. Pass the part it should stand on.`);
     if (this.holds(other)) throw new Error(`rasm: .on() cannot stand ${this.label()} on ${other.label()}, which is inside it: a parent carries its children along, so it can never come to rest on one. Stand the child on the parent instead: child.on(parent).`);
@@ -162,6 +185,7 @@ export class Part {
 
   /** A unique name. Named parts are passed to `update` as `f.parts.<name>` and appear in the verify report. */
   name(id) {
+    this.made('name');
     if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/i.test(id)) throw new Error(`rasm: a part name must start with a letter and then use only letters, digits and dashes (for example "lid" or "key-2"), got ${say(id)}.`);
     if (this.fig.named.has(id) && this.fig.named.get(id) !== this) throw new Error(`rasm: two parts are both named "${id}". Names must be unique.`);
     if (this.id) this.fig.named.delete(this.id);
@@ -174,6 +198,7 @@ export class Part {
    * @param {string} [id] defaults to the part's name
    */
   hero(id) {
+    this.made('hero');
     const hid = id || this.id;
     if (!hid) throw new Error('rasm: hero() needs an id, or name the part first.');
     this.heroId = hid; this.accented = true;
@@ -183,32 +208,34 @@ export class Part {
   }
 
   /** Give the part the accent look without making it interactive (a cursor block, a status light). */
-  accent(on = true) { this.accented = on; return this; }
+  accent(on = true) { this.made('accent'); this.accented = on; return this; }
 
   /**
    * What the faces are painted with: 'auto' (the style decides), 'plate', 'none' (see-through, hides nothing),
    * 'ink' (solid dark), 'accent', or a '#rrggbb' colour.
    */
-  fillWith(mode) { this.fillMode = mode; if (mode === 'none') this.occlude = false; return this; }
+  fillWith(mode) { this.made('fillWith'); this.fillMode = mode; if (mode === 'none') this.occlude = false; return this; }
   /** Lines only: no faces, so the part hides nothing behind it. */
-  ghost() { this.fillMode = 'none'; this.occlude = false; return this; }
+  ghost() { this.made('ghost'); this.fillMode = 'none'; this.occlude = false; return this; }
   /** Force every line of the part to one tone: contour, crease, detail, guide, accent or ink. */
   tone(name) {
+    this.made('tone');
     if (!TONES.includes(name)) throw new Error(`rasm: there is no tone "${name}". Tones: ${TONES.join(', ')}.`);
     this.toneForce = name; return this;
   }
   /** Dashed lines: dash and gap lengths in CSS px. dash(0) makes them solid again. */
-  dash(d = 6, gap = d * 0.8) { this.dashes = d > 0 ? [d, gap] : null; return this; }
+  dash(d = 6, gap = d * 0.8) { this.made('dash'); this.dashes = d > 0 ? [d, gap] : null; return this; }
   /** Line width multiplier for this part. */
-  weight(s) { this.widthScale = s; return this; }
+  weight(s) { this.made('weight'); this.widthScale = s; return this; }
   /**
    * Wall print or hatching, for styles that have one. false switches it off for this part.
    * bits: { band: [z0, z1], cell, density, cells, edge, type: 'bits' | 'digits' | 'cells' | 'dots' }.
    * sketch: { spacing, angle, width, jitter }. See references/styles.md.
    */
-  pattern(opt) { this.patternOpt = opt; return this; }
+  pattern(opt) { this.made('pattern'); this.patternOpt = opt; return this; }
   /** How this part enters: { type, delay, dur, from: [x, y, z], dist }. type 'none' shows it from the first frame. */
   intro(opt) {
+    this.made('intro');
     if (typeof opt !== 'string' && (!opt || typeof opt !== 'object' || Array.isArray(opt))) throw new Error(`rasm: .intro() takes a type such as 'pop', or settings { type, delay, dur, from, dist }, got ${JSON.stringify(opt)}.`);
     this.introOpt = { ...(this.introOpt || {}), ...(typeof opt === 'string' ? { type: opt } : opt) };
     return this;
@@ -217,9 +244,9 @@ export class Part {
    * Not there at rest: the part (with its children) is invisible, hides nothing and cannot be hit, until update()
    * calls .alpha(a) on it. In a frame where update() does not call alpha() on it, it stays hidden.
    */
-  hide(h = true) { this.hidden = !!h; return this; }
+  hide(h = true) { this.made('hide'); this.hidden = !!h; return this; }
   /** Lines fade out with distance from the part's origin (used by floor grids). */
-  fade(radius) { this.fadeRadius = radius; return this; }
+  fade(radius) { this.made('fade'); this.fadeRadius = radius; return this; }
 
   // ------------------------------------------------------------ tree
 
@@ -231,6 +258,7 @@ export class Part {
    *   knob.on(lid); lid.add(knob);      and      lid.add(knob); knob.on(lid);
    */
   add(...kids) {
+    this.made('add');
     for (const k of kids.flat()) {
       if (!(k instanceof Part)) throw new Error(`rasm: add() takes parts, got ${say(k)}.`);
       if (k === this || k.holds(this)) throw new Error(`rasm: add() cannot put ${k.label()} inside ${k === this ? 'itself' : `${this.label()}, which is one of its own children`}.`);
@@ -290,6 +318,7 @@ export class Part {
 
   /** A copy with the same shape and look (not the children), free to place elsewhere. */
   clone() {
+    this.made('clone');
     const p = new Part(this.fig, null);
     p.kind = this.kind; p.crease = this.crease; p.decal = this.decal;
     if (this.fill) {
@@ -320,18 +349,18 @@ export class Part {
 
   resetFrame() { this._d = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, alpha: 1, draw: 1, fill: 1, shown: false }; }
   /** Move by (dx, dy, dz) for this frame. */
-  offset(dx = 0, dy = 0, dz = 0) { const d = this._d; d.x += this.fnum(dx, 'offset'); d.y += this.fnum(dy, 'offset'); d.z += this.fnum(dz, 'offset'); return this; }
+  offset(dx = 0, dy = 0, dz = 0) { this.posed('offset'); const d = this._d; d.x += this.fnum(dx, 'offset'); d.y += this.fnum(dy, 'offset'); d.z += this.fnum(dz, 'offset'); return this; }
   /** Rotate by degrees for this frame, around the pivot. */
-  turn(rx = 0, ry = 0, rz = 0) { const d = this._d; d.rx += this.fnum(rx, 'turn'); d.ry += this.fnum(ry, 'turn'); d.rz += this.fnum(rz, 'turn'); return this; }
+  turn(rx = 0, ry = 0, rz = 0) { this.posed('turn'); const d = this._d; d.rx += this.fnum(rx, 'turn'); d.ry += this.fnum(ry, 'turn'); d.rz += this.fnum(rz, 'turn'); return this; }
   /** Scale for this frame, around the pivot. */
-  grow(sx = 1, sy = sx, sz = sx) { const d = this._d; d.sx *= this.fnum(sx, 'grow'); d.sy *= this.fnum(sy, 'grow'); d.sz *= this.fnum(sz, 'grow'); return this; }
+  grow(sx = 1, sy = sx, sz = sx) { this.posed('grow'); const d = this._d; d.sx *= this.fnum(sx, 'grow'); d.sy *= this.fnum(sy, 'grow'); d.sz *= this.fnum(sz, 'grow'); return this; }
   /**
    * Opacity 0..1 for this frame: lines fade, faces go towards the plate colour. 0 removes the part, so it hides nothing.
    * This is also what shows a part that was hidden with .hide() in build.
    */
-  alpha(a) { this._d.alpha *= Math.min(1, Math.max(0, this.fnum(a, 'alpha'))); this._d.shown = true; return this; }
+  alpha(a) { this.posed('alpha'); this._d.alpha *= Math.min(1, Math.max(0, this.fnum(a, 'alpha'))); this._d.shown = true; return this; }
   /** Draw-on progress 0..1 for this frame: strokes draw along their length, solids wipe across. */
-  draw(p) { this._d.draw *= Math.min(1, Math.max(0, this.fnum(p, 'draw'))); return this; }
+  draw(p) { this.posed('draw'); this._d.draw *= Math.min(1, Math.max(0, this.fnum(p, 'draw'))); return this; }
   /** A number for a frame-time call, or an error that names the call and the part: NaN here would silently blank the part. */
   fnum(v, call) {
     if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`rasm: ${call}() on ${this.id ? `part "${this.id}"` : 'a part'} was given ${typeof v === 'number' ? v : JSON.stringify(v)}; it needs finite numbers. Check the values in update(f): an unknown state reads 0, a division by 0 gives Infinity or NaN.`);
@@ -339,6 +368,31 @@ export class Part {
   }
 
   // ------------------------------------------------------------ internals
+
+  /**
+   * Guard of every build-time call. The figure says which of the author's functions is running (fig.phase: 'build',
+   * 'update' or the name of an event handler). A build-time call inside update() or a handler would change the rest
+   * pose or the look for good: the frame would no longer be a function of the clock, and the camera, which is
+   * fitted to the rest pose, would jump at the next resize.
+   */
+  made(call) {
+    const phase = this.fig.phase;
+    if (!phase || phase === 'build') return;
+    const how = BUILD_ONLY[call];
+    const where = phase === 'update' ? 'update(f)' : `an event handler (${phase})`;
+    throw new Error(`rasm: .${call}() cannot be used inside ${where}: it changes ${how ? 'the rest pose' : 'the figure'} for good, and every frame must start from the same rest pose. `
+      + (phase === 'update' ? (how ? `In update(f), ${how}.` : 'The parts, their look and the tree are made once, in build(k). In update(f) a part only takes .offset(), .turn(), .grow(), .alpha() and .draw().')
+        : 'A handler only changes states (s.set, s.toggle, s.add ...); update(f) reads them and poses the parts with .offset(), .turn(), .grow(), .alpha() and .draw().'));
+  }
+
+  /** Guard of every frame-time call: outside update() it would be forgotten at the next frame, without a word. */
+  posed(call) {
+    const phase = this.fig.phase;
+    if (!phase || phase === 'update') return;
+    throw new Error(phase === 'build'
+      ? `rasm: .${call}() has no lasting effect in build(k): every frame starts again from the rest pose. ${FRAME_ONLY[call]} Call .${call}() in update(f), where it applies to one frame.`
+      : `rasm: .${call}() cannot be used inside an event handler (${phase}): it would be forgotten at the next frame. A handler only changes states (s.set, s.toggle, s.add ...); read the state in update(f) and call .${call}() there.`);
+  }
 
   sync() {
     this.node.position.set(this.pos[0] + this._d.x, this.pos[1] + this._d.y, this.pos[2] + this._d.z);

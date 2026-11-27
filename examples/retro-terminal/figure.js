@@ -21,12 +21,12 @@ export default {
     // ---- monitor: a front bezel and a smaller housing behind it (both drawn as front views, extruded in depth)
     const bezel = k.prism(k.rrect(4.4, 3.5, 0.6), 1.5, { axis: 'y', round: 0.14 }).name('bezel');
     bezel.on(neck, 0, -0.35);
+    const [bx, by, mid] = bezel.center;                // where on() put it: mid is the height of its centre
     const back = k.prism(k.rrect(3.4, 2.7, 0.5), 1.2, { axis: 'y', round: 0.1 }).name('housing');
-    back.at(bezel.pos[0], bezel.pos[1] + 1.3, bezel.pos[2]);
+    back.at(bx, by + 1.3, mid);
 
     // ---- screen and its marks sit just in front of the bezel
-    const front = bezel.pos[1] - 0.75;                 // y of the bezel's front face
-    const mid = bezel.pos[2];                          // z of the bezel's centre
+    const front = bezel.bounds().min[1];               // y of the bezel's front face
     const screen = k.face(k.rrect(3.3, 2.45, 0.3), { plane: 'xz' }).at(0, front, mid + 0.18).name('screen');
     k.outline(k.circle(0.07, 20), { plane: 'xz' }).at(-1.75, front - 0.002, mid - 1.4);
     k.outline(k.pill(1.25, 0.13), { plane: 'xz' }).at(1.05, front - 0.002, mid - 1.4);
@@ -37,17 +37,16 @@ export default {
     for (let i = 0; i < ROWS; i++) {
       const z = mid + 0.18 + 0.88 - i * 0.42;
       const row = k.group().at(0, front - 0.004, z);
-      row.add(k.stroke([[-1.32, 0, 0.09], [-1.2, 0, 0], [-1.32, 0, -0.09]], { tone: 'crease' }));
+      row.add(k.stroke([[-1.32, 0, 0.09], [-1.2, 0, 0], [-1.32, 0, -0.09]]).tone('crease'));
       let x = -0.98;
-      const ends = [];
       for (const w of widths[i]) {
-        row.add(k.outline(k.pill(w, 0.15), { plane: 'xz', tone: 'crease' }).at(x + w / 2, 0, 0));
+        row.add(k.outline(k.pill(w, 0.15), { plane: 'xz' }).tone('crease').at(x + w / 2, 0, 0));
         x += w + 0.16;
-        ends.push(x);
       }
       rows.push({ row, end: x - 0.04, z });
     }
-    const caret = k.face(k.rect(0.12, 0.26), { plane: 'xz' }).accent().name('caret');
+    // the caret rests at the end of the first row; update() moves it from there with offset()
+    const caret = k.face(k.rect(0.12, 0.26), { plane: 'xz' }).at(rows[0].end + 0.12, front - 0.006, rows[0].z).accent().name('caret');
 
     // ---- keyboard: three rows of ten keys, then a small key, the space bar and the wide Enter key
     const kx = -0.5, ky = -2.35, pitch = 0.4;
@@ -59,7 +58,7 @@ export default {
     keys.add(cap(2.33).at(-0.4, -0.6, 0));
     const enter = cap(0.73).at(1.6, -0.6, 0).name('enter').hero();
     keys.add(enter);
-    return { rows, caret, enter, front, mid };
+    return { rows, caret, enter };
   },
 
   on: {
@@ -82,7 +81,7 @@ export default {
     // the caret sits at the end of the newest row and blinks
     const i = Math.max(0, Math.min(ROWS - 1, Math.round(typed) - 1));
     const blink = f.reduced ? 1 : (Math.sin(f.t * 5.2) > -0.25 ? 1 : 0);
-    caret.at(rows[i].end + 0.12, f.refs.front - 0.006, rows[i].z).alpha(f.clamp((typed - i) * 2 - 1) * blink);
+    caret.offset(rows[i].end - rows[0].end, 0, rows[i].z - rows[0].z).alpha(f.clamp((typed - i) * 2 - 1) * blink);
   },
 
   demo: [
