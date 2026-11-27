@@ -206,6 +206,30 @@ mount(document.getElementById('figure'), figure);
 The element fires `rasm:hover`, `rasm:click` and `rasm:leave` events with the hero's id in `event.detail.id`.
 Pages must be served over http (modules do not load from `file://`).
 
+## How it was tested
+
+The skill was built the way it asks agents to work: nothing is called done until it has been run and looked at.
+
+- **The verifier has an exam of its own.** [`test/verifier`](test/verifier) holds 50 figures with one seeded
+  defect each (a part off the frame, a hero that cannot be reached, a demo that does nothing ...) and 9 sound
+  ones, with an answer key. The verifier catches 48 of the 50 and fails none of the sound ones. The two it
+  misses are a floating part and a hero that does the wrong thing convincingly: things only a look at the
+  sheet can tell, which is why looking is a step of the skill.
+- **Three adversarial reviews.** Separate agents were asked to break the renderer, the geometry kernel and the
+  authoring API. Their 51 findings became fixes, each pinned by a test that fails on the code before the fix
+  ([`test/render`](test/render), [`test/geometry`](test/geometry), [`test/api`](test/api)).
+- **Six trials with fresh agents.** Each got one request ("a dallah for a cafe page", "an excavator", "a
+  bicycle for an empty state" ...) and only the skill folder. Five delivered a figure that passed the full
+  verifier; the sixth was cut short and its figure was finished by hand. Their figures are the gallery above,
+  and the friction they reported went back into the engine and the documents.
+- **Blind naming.** For four of the figures, helpers that knew nothing of the request were shown a small plain
+  still and asked "what object is this?". All fourteen answers named the object (six for the coffee pot, six
+  for the bicycle, one each for the rocket and the excavator).
+- **Every example in the documents runs.** The test suite extracts each complete figure from `SKILL.md`, the
+  references and this file, and runs it in a real browser.
+
+What has not been tested is listed under the limits below.
+
 ## Limits, honestly
 
 - **No boolean operations.** You cannot subtract one solid from another. Holes come from 2D shapes with
