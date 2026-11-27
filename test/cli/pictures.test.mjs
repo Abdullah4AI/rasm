@@ -7,6 +7,69 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 
 import { join } from 'node:path';
 import { rasm, scratch, drop, png, pixel, noBrowser, noFfmpeg, ROOT } from './helpers.mjs';
 
+describe('pictures of a figure whose update() throws', { skip: noBrowser }, () => {
+  // The reviewer's case: f.refs.lidd is undefined. shot wrote the picture, printed a raw stack after "Wrote" and
+  // exited 0; sheet and video said nothing at all and exited 0.
+  const SOURCE = (when) => `export default {
+  id: 'throws',
+  style: 'spot',
+  build(k) {
+    const body = k.box(3, 2.2, 1.4, { r: 0.2 }).name('body');
+    const lid = k.box(3.1, 2.3, 0.3, { r: 0.22 }).on(body).name('lid').hero();
+    return { lid };
+  },
+  update(f) {
+    ${when}f.refs.lidd.offset(0, 0, 0.5 * f.on('lid'));
+  },
+};
+`;
+  let dir;
+  before(() => {
+    dir = scratch();
+    for (const [name, when] of [['always', ''], ['late', 'if (f.t > 0.4) ']]) { mkdirSync(join(dir, name)); writeFileSync(join(dir, name, 'figure.js'), SOURCE(when)); }
+  });
+  after(() => drop(dir));
+  const SAYS = /^rasm: update\(\) threw an error while a frame was drawn: Cannot read properties of undefined \(reading 'offset'\)\n {2}in always\/figure\.js, line 10\n/;
+
+  test('shot exits 1, says what threw and where, and says the picture it wrote is not a true one', () => {
+    const r = rasm(['shot', 'always', '-o', 'out/throws.png', '--size', '300x225', '--dpr', '1'], { cwd: dir });
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, SAYS);
+    assert.match(r.err, /out\/throws\.png was written, but it is not a true picture of the figure/);
+    assert.match(r.err, /Fix update\(f\), then run the command again\. `rasm verify always` gives the full report\./);
+    assert.doesNotMatch(r.err + r.out, /^\s+at /m, 'no raw stack trace');
+    assert.ok(existsSync(join(dir, 'out', 'throws.png')));
+  });
+
+  test('sheet exits 1 and writes nothing', () => {
+    const r = rasm(['sheet', 'always', '-o', 'out/sheet.png', '--size', '200x150', '--styles', 'ink'], { cwd: dir });
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, SAYS);
+    assert.match(r.err, /No sheet was written/);
+    assert.equal(r.out, '');
+    assert.ok(!existsSync(join(dir, 'out', 'sheet.png')));
+  });
+
+  test('video exits 1 at the first frame that throws, says when, and writes no frames and no video', () => {
+    const frames = rasm(['video', 'late', '--frames', 'frames', '--size', '160x120', '--fps', '5', '--duration', '1', '--scale', '1'], { cwd: dir });
+    assert.equal(frames.code, 1, frames.out + frames.err);
+    assert.match(frames.err, /^rasm: update\(\) threw an error while a frame was drawn: .*\n {2}in late\/figure\.js, line 10\n {2}at t = 0\.60 s \(frame 4 of 5\)\nNo frame was written/m);
+    assert.deepEqual(readdirSync(join(dir, 'frames')), [], 'the frames drawn before the error are removed again');
+    if (!noFfmpeg) {
+      const video = rasm(['video', 'late', '-o', 'out/clip.mp4', '--size', '160x120', '--fps', '5', '--duration', '1'], { cwd: dir });
+      assert.equal(video.code, 1, video.out + video.err);
+      assert.match(video.err, /No video was written/);
+      assert.ok(!existsSync(join(dir, 'out', 'clip.mp4')));
+    }
+  });
+
+  test('a frame that is drawn before the error is a good picture: exit 0', () => {
+    const r = rasm(['shot', 'late', '-o', 'out/early.png', '--size', '300x225', '--dpr', '1', '--t', '0.2'], { cwd: dir });
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.equal(r.err, '');
+  });
+});
+
 describe('pictures of the template figure', { skip: noBrowser }, () => {
   let dir, fig;
   before(() => {

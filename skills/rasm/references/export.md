@@ -7,6 +7,12 @@ Every command here was run on `examples/retro-terminal`; the output lines are co
 
 Export a figure only after `rasm verify <dir>` passes. A still of a broken figure is a broken still.
 
+Exit codes: 0 the file was written and is a true picture; 1 the figure's `update()` threw while a frame was drawn;
+2 the tool could not run (bad arguments, no browser, no ffmpeg, a figure that does not load). In the second case
+the error is printed with its line in `figure.js`. `rasm shot` still writes its one picture, so you can see where
+the parts were left, and says that it is not a true picture; `rasm sheet` and `rasm video` stop at the first
+frame that fails and write nothing.
+
 ## Stills
 
 ```bash

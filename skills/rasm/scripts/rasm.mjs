@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // rasm: the command-line side of the skill. No dependencies: Node 22+ and any installed Chromium-family browser.
 // `rasm help` lists the commands; `rasm help <command>` lists one command's options.
-// Exit codes: 0 done, 1 verify found failures, 2 the tool could not do the job (bad arguments, no browser, no ffmpeg).
+// Exit codes: 0 done, 1 the figure is at fault (verify found failures, or update() threw while a picture was drawn),
+// 2 the tool could not do the job (bad arguments, no browser, no ffmpeg).
 
 import { existsSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync, readdirSync, statSync, mkdtempSync } from 'node:fs';
 import { join, resolve, dirname, basename, relative, extname, isAbsolute } from 'node:path';
@@ -71,7 +72,10 @@ Exit code 0 when every figure passes, 1 when a check fails, 2 when the tool itse
   --size <WxH>        the layout size in CSS pixels (default 1200x900)
   --dpr <n>           device pixels per CSS pixel, 1 to 4 (default 2). The image is size x dpr pixels.
   --transparent       no background plate: the PNG has an alpha channel
-${LOOK_HELP}`,
+${LOOK_HELP}
+
+If the figure's update() throws while the frame is drawn, the error is printed with its line in figure.js and the
+exit code is 1. The picture is still written, so you can see where the parts were left; it is not a true picture.`,
   },
   sheet: {
     usage: 'rasm sheet <dir> -o sheet.png [--styles all] [--themes light,dark] [--t 3] [--size 600x450] [--cols 3]',
@@ -83,7 +87,9 @@ ${LOOK_HELP}`,
   --t <seconds>       the moment to show (default: the rest pose)
   --size <WxH>        the size of one cell in pixels (default 600x450). Cells are drawn at 2x and reduced.
   --cols <n>          cells per row (default: 3 for nine styles, one row per theme for five or fewer)
-  --accent, --stage 0, --demo   as in \`rasm shot\``,
+  --accent, --stage 0, --demo   as in \`rasm shot\`
+
+If the figure's update() throws while a frame is drawn, the error is printed, no sheet is written and the exit code is 1.`,
   },
   video: {
     usage: 'rasm video <dir> -o out.mp4 [--size 1080x1920] [--fps 30] [--loops 2] [--hold 1] [--format mp4|webm|mov|gif] [--transparent]',
@@ -109,7 +115,9 @@ ${LOOK_HELP}`,
 ${LOOK_HELP.split('\n').slice(0, 4).join('\n')}
 
 Frames are captured one by one from a frozen clock, so the same command gives the same frames every time.
-Encoding needs ffmpeg on the PATH (or RASM_FFMPEG=/path/to/ffmpeg).`,
+Encoding needs ffmpeg on the PATH (or RASM_FFMPEG=/path/to/ffmpeg).
+If the figure's update() throws while a frame is drawn, the error is printed with the time it happened at, nothing is
+written and the exit code is 1.`,
   },
   serve: {
     usage: 'rasm serve <dir> [--port 5391]',
@@ -132,7 +140,8 @@ ${Object.entries(COMMANDS).map(([name, c]) => `  rasm ${name.padEnd(8)} ${c.abou
 
 <dir> is a folder that holds figure.js, or the path of a figure module. Default: the current folder.
 
-Exit codes   0 done   1 verify found failures   2 the tool could not run (bad arguments, no browser, no ffmpeg)
+Exit codes   0 done   1 verify found failures, or the figure threw an error while a picture was drawn
+             2 the tool could not run (bad arguments, no browser, no ffmpeg)
 Environment  RASM_CHROME=/path/to/browser   RASM_FFMPEG=/path/to/ffmpeg   RASM_NO_SANDBOX=1 (containers, CI)`;
 
 const commandHelp = (name) => `${COMMANDS[name].usage}\n\n${COMMANDS[name].about[0].toUpperCase()}${COMMANDS[name].about.slice(1)}.${COMMANDS[name].help ? '\n\n' + COMMANDS[name].help : ''}`;
@@ -260,6 +269,22 @@ async function loadOrFail(s, params, where = '') {
   return r;
 }
 
+/** The figure threw while a frame was drawn: the picture is not a picture of the figure. Exit code 1. */
+class FigureError extends Error { constructor(message) { super(message); this.name = 'FigureError'; } }
+
+/**
+ * Show the frame at time t (or the frame already on screen) and say whether the figure failed while drawing it.
+ * After an error in update() the engine leaves the parts wherever they were, so what is on screen is wrong.
+ * @returns {Promise<string|null>} what went wrong and where, or null
+ */
+async function drawn(s, t) {
+  const error = await s.page.eval(`(() => { const f = window.__figure;${t === undefined ? '' : ` f.seek(${Number(t)});`} return f.error || null; })()`);
+  if (!error) return null;
+  const line = V.lineIn(s.page.errors, s.figure.name, s.server.url);
+  return `update() threw an error while a frame was drawn: ${error}\n  in ${shown(s.figure.file)}${line ? `, line ${line}` : ''}`;
+}
+const AFTER_ERROR = (s) => `Fix update(f), then run the command again. \`rasm verify ${shown(s.figure.dir)}\` gives the full report.`;
+
 // ---------------------------------------------------------------------------------------------- verify
 
 /** `verify -o` empties the folder it is given, so only a new folder or an old verify folder is accepted. */
@@ -315,11 +340,14 @@ async function cmdShot({ pos, opt }) {
   try {
     const r = await loadOrFail(s, params);
     if (t === undefined) await seekRest(s);
+    const failed = await drawn(s);
     const png = await s.shot({ transparent: !!opt.transparent });
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, png);
     const [pw, ph] = pngSize(png);
     say(`Wrote ${shown(out)} (${pw} x ${ph} px${opt.transparent ? ', transparent background' : ''})`);
+    // One still is written even then: it shows where the error left the parts. But it is not a picture of the figure.
+    if (failed) throw new FigureError(`${failed}\n${shown(out)} was written, but it is not a true picture of the figure: after an error the parts stay where they were.\n${AFTER_ERROR(s)}`);
     if (r.errors.length) say('Console errors:\n  ' + r.errors.join('\n  '));
   } finally { await s.close(); }
   return 0;
@@ -361,6 +389,8 @@ async function cmdSheet({ pos, opt }) {
       for (const style of styles) {
         await loadOrFail(s, { ...look, style, theme, dpr: 2, t: t ?? 0 }, ` in ${style}/${theme}`);
         if (t === undefined) await seekRest(s);
+        const failed = await drawn(s);
+        if (failed) throw new FigureError(`${failed}\nNo sheet was written: every frame of it would be wrong.\n${AFTER_ERROR(s)}`);
         group.push({ label: `${style} ${theme}`, img: PNG.shrink(PNG.decodePng(await s.shot()), 2) });
       }
       groups.push(group);
@@ -523,7 +553,12 @@ async function cmdVideo({ pos, opt }) {
     const bar = progressLine(total);
     let done = 0, last = null;
     for (let i = 0; i < count; i++) {
-      await s.seek(i / fps);
+      const failed = await drawn(s, i / fps);
+      if (failed) {
+        bar.end();
+        if (framesDir) for (let j = 0; j < i; j++) rmSync(frameFile(j), { force: true });
+        throw new FigureError(`${failed}\n  at t = ${(i / fps).toFixed(2)} s (frame ${i + 1} of ${count})\nNo ${out ? 'video' : 'frame'} was written: from that moment on every frame would be wrong.\n${AFTER_ERROR(s)}`);
+      }
       last = await grab();
       if (i === 0) {
         const [pw, ph] = pngSize(last);
@@ -760,7 +795,8 @@ let code = 2;
 try {
   code = await main(process.argv.slice(2));
 } catch (e) {
-  if (e instanceof ToolError || (CDP.CdpError && e instanceof CDP.CdpError)) process.stderr.write(`rasm: ${e.message}\n`);
+  if (e instanceof FigureError) { process.stderr.write(`rasm: ${e.message}\n`); code = 1; }
+  else if (e instanceof ToolError || (CDP.CdpError && e instanceof CDP.CdpError)) process.stderr.write(`rasm: ${e.message}\n`);
   else process.stderr.write(`rasm: unexpected error (this is a bug in the tool, not in your figure)\n${e?.stack || e}\n`);
 }
 // Leave at once (timers inside the browser driver would keep a finished command alive), but only after
