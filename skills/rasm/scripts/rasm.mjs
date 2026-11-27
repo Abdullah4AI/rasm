@@ -115,9 +115,9 @@ If the figure's update() throws while a frame is drawn, the error is printed, no
 ${LOOK_HELP.split('\n').slice(0, 4).join('\n')}
 
 Frames are captured one by one from a frozen clock, so the same command gives the same frames every time.
-Encoding needs ffmpeg on the PATH (or RASM_FFMPEG=/path/to/ffmpeg).
 If the figure's update() throws while a frame is drawn, the error is printed with the time it happened at, nothing is
-written and the exit code is 1.`,
+written and the exit code is 1.
+Encoding needs ffmpeg on the PATH (or RASM_FFMPEG=/path/to/ffmpeg).`,
   },
   serve: {
     usage: 'rasm serve <dir> [--port 5391]',
