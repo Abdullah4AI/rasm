@@ -1,0 +1,17 @@
+{
+  "name": "rasm",
+  "description": "Rasm: interactive 3D line illustrations in three.js, drawn and verified by a coding agent.",
+  "owner": {
+    "name": "Abdullah4AI",
+    "url": "https://github.com/Abdullah4AI"
+  },
+  "plugins": [
+    {
+      "name": "rasm",
+      "source": "./",
+      "description": "Draw any object as an interactive 3D line illustration in three.js, in nine styles, and verify it in a real browser.",
+      "category": "design",
+      "tags": ["three.js", "illustration", "isometric", "line-art", "3d"]
+    }
+  ]
+}

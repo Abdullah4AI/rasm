@@ -1,0 +1,13 @@
+{
+  "name": "rasm",
+  "version": "0.1.0",
+  "description": "Draw any object as an interactive 3D line illustration in three.js: fine lines with hidden-line removal, nine styles, one accent part that answers hover and click, and a verifier that looks at the result in a real browser.",
+  "author": {
+    "name": "Abdullah4AI",
+    "url": "https://github.com/Abdullah4AI"
+  },
+  "homepage": "https://github.com/Abdullah4AI/rasm",
+  "repository": "https://github.com/Abdullah4AI/rasm",
+  "license": "MIT",
+  "keywords": ["three.js", "illustration", "isometric", "line-art", "3d", "animation", "interactive", "verification"]
+}
