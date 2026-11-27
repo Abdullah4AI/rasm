@@ -68,7 +68,7 @@ Unless noted, a solid stands on z = 0 centred in x and y, so `.at(x, y, 0)` puts
 | --- | --- | --- |
 | `k.box(w, d, h, o)` | box: w along x, d along y, h up | `r` plan corner radius; `round` top fillet; `roundBottom`; `taper`; `seg` fillet steps (4) |
 | `k.rbox(w, d, h, r, o)` | box with every edge and corner rounded | `seg` 6 steps per quarter; `rims` `'all'`, `'top'` or `false`: outlines of the flat faces |
-| `k.prism(shape, h, o)` | a shape extruded upward | `round`, `roundBottom`, `taper` (inward at the top; negative flares), `seg` 4 (1 = flat bevel), `rim`, `axis` |
+| `k.prism(shape, h, o)` | a shape extruded upward | `round`, `roundBottom`, `taper` (inward at the top; negative flares), `seg` 4 (1 = flat bevel), `rim` (`false` drops the line where a `round` top meets the flat face), `axis` |
 | `k.cylinder(r, h, o)` | cylinder | `seg` 48 sides; `round`, `roundBottom`, `taper`; `roundSeg` fillet steps; `axis` |
 | `k.cone(r, h, o)` | cone; cut cone with `r2` | `r2` 0; `seg` 48; `axis` |
 | `k.pyramid(sides, r, h, o)` | pyramid with flat faces | a corner of the base lies on +x; `r2`; `axis` |
@@ -144,11 +144,14 @@ k.loft([{ shape: k.circle(0.7), z: 0 }, { shape: k.circle(0.7), z: 1.2 }, { shap
 k.loft([{ shape: k.ellipse(0.3, 0.6), z: 0, scale: 0 }, { shape: k.ellipse(0.5, 0.9), z: 1.5 }, { shape: k.ellipse(0.4, 0.8), z: 4 }, { shape: k.ellipse(0.2, 0.5), z: 5 }], { smooth: true, axis: 'y' }).sit();
 ```
 
-**`k.tube` and `k.sweep`** By default the path is a smooth curve through the points (samples are added only where
-it bends). `smooth: false` keeps straight runs with mitred corners. `scale` and `twist` vary the section along the
-path: a number, `[start, end]`, or a function of the fraction along it (0..1); a scale of 0 ends in a point.
+**`k.tube` and `k.sweep`** By default the path is a smooth curve through the points: samples are added where it
+bends, until no step turns more than a 48-sided circle does (`steps`, default 10, is the most pieces between two
+of your points). `smooth: false` keeps straight runs with mitred corners. `scale` and `twist` vary the section
+along the path: a number, `[start, end]`, or a function of the fraction of the path's LENGTH covered so far
+(0 at the first point, 1 at the last); a scale of 0 ends in a point.
 In `k.sweep` the shape is the cross-section seen from the end of the path looking back, with its y axis up, so a
-wide flat shape lies flat along a level path. A `closed` sweep with a `twist` must turn by an angle its section
+wide flat shape lies flat along a level path. "Up" is +z at the start of the path (+y when the path starts
+straight up or down) and is carried along the bends without twisting; `up: [x, y, z]` chooses another direction. A `closed` sweep with a `twist` must turn by an angle its section
 repeats at (any whole turn; 180 for a centred rectangle, which makes a Moebius band; 90 for a square), or it is refused.
 
 ```js
@@ -181,7 +184,7 @@ Lists of `[x, y, z]`. A point written `[x, y]` lies on the ground.
 | `k.polyline(points, { round, seg, closed })` | straight runs joined by arcs of radius `round` | `seg` 6 per quarter turn |
 | `k.hang(a, b, sag, o)` | cable hanging between two points, dipping `sag` at the middle | `seg` 24 |
 | `k.loop(shape, { plane, at, hole })` | the outline of a 2D shape as a closed loop in space | for `k.tube(..., { closed: true })` |
-| `k.smooth(points, { closed, steps })` | the smooth curve `k.tube` would use, as points | for `k.stroke` |
+| `k.smooth(points, { closed, steps })` | the smooth curve `k.tube` would use, as points | for `k.stroke` and `k.lathe`; `steps` 10: the most pieces between two of your points |
 
 ```js
 k.tube(k.helix(0.6, 0.35, 5), 0.08);
@@ -261,7 +264,22 @@ retro-terminal example).
   a slab, a spout sunk into a kettle body, a rocker in its housing: each gets a thin line along the junction, found
   on screen, so parts may overlap freely. It is thinner than a real edge and cannot be styled per part. Two things it
   does not do: it draws nothing between faces of the SAME part (merge with `k.geo.mergeGeos` and the junction has no
-  line), and parts thinner than about two pixels on screen get none. Switch it off with `stage: { seams: false }`.
+  line), and parts thinner than about two pixels on screen get none. Switch it off with `stage: { seams: false }`
+  (seams belong to the drawing, not to the floor: `stage: false` alone leaves them on).
+- **Parts must overlap clearly or stay clearly apart.** Two surfaces closer than about a pixel (a disc 0.015 under
+  a tyre's surface, an axle end flush with a crank face, a 64-sided ring against a 72-sided one) take turns in
+  front of each other and the junction speckles. Push one part well into the other (a few percent of its size),
+  or leave a visible gap. For two round parts that share a surface, give both the same `seg`.
+- **A stroke lying on a curved surface is cut by it and shows past its edge.** The straight pieces of a ring or a
+  zigzag drawn on a turned body dip inside the wall between its vertices, and the far half of a ring floats outside
+  the silhouette as a second outline. For a line round a turned body, put it in the body: a small ledge in the
+  `k.lathe` profile (two points that make a corner sharper than 32 degrees) is drawn as a ring, or stand a thin
+  band on it (`k.torus(r + 0.01, 0.02, { tube: 8 })`). For marks on one side, lift them about 1% of the radius
+  (0.002 is not enough on a curve), give the stroke as many points as the surface has sides, and keep them on the
+  half that faces the camera.
+- **A part pushed into a hollow body shows inside it.** A spout or handle sunk into a solid kettle is hidden by
+  the kettle; sunk into a vessel with an open mouth, its root is visible through the mouth. Stop it at the wall,
+  or cover the inside with the liquid's surface or a lid.
 - **A smooth solid is only its silhouette.** A sphere is a circle and a capsule is a stadium until you give them
   marks: a band (`k.outline`), a rim, a seam. `k.rbox` draws the outlines of its flat faces for this reason.
 - **Fillets and drafts are reduced to fit, silently.** `round` and `roundBottom` cannot exceed half the height, and
