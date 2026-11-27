@@ -17,21 +17,116 @@ const VIEWS = { iso: [-45, 35.264], dimetric: [-45, 30], low: [-45, 20], high: [
 const INTROS = ['assemble', 'trace', 'wipe', 'pop', 'fade', 'rise', 'none'];
 const DEF_KEYS = ['id', 'title', 'style', 'accent', 'theme', 'camera', 'stage', 'intro', 'duration', 'build', 'states', 'on', 'update', 'demo', 'cursor', 'fit', 'aspect', 'seed', 'hero'];
 
+const THEMES = ['auto', 'light', 'dark'];
+const EVENTS = ['hover', 'leave', 'down', 'up', 'click'];
+// what an author who guessed a handler name most likely meant
+const EVENT_GUESS = { press: 'down', pressed: 'down', pointerdown: 'down', mousedown: 'down', touchstart: 'down', release: 'up', pointerup: 'up', mouseup: 'up', touchend: 'up',
+  tap: 'click', pointerenter: 'hover', mouseenter: 'hover', mouseover: 'hover', enter: 'hover', over: 'hover', pointerleave: 'leave', mouseleave: 'leave', mouseout: 'leave', out: 'leave', exit: 'leave' };
+const CAMERA_KEYS = ['view', 'azimuth', 'elevation', 'zoom'];
+const FIT_KEYS = ['pad', 'include'];
+const STAGE_KEYS = ['grid', 'footprint', 'seams'];
+
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+/** A value as it should read in a message: strings quoted, so "front" cannot pass for a name the engine knows. */
+const show = (v) => { if (typeof v === 'function') return 'a function'; if (v === undefined) return 'undefined'; if (typeof v === 'number') return String(v); let t; try { t = JSON.stringify(v); } catch { t = String(v); } return t.length > 80 ? t.slice(0, 77) + '...' : t; };
+
+/** The known word closest to `word`, when it is close enough to be a typo of it (two letters swapped count as one slip). */
+function closest(word, known) {
+  const dist = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+    return d[a.length][b.length];
+  };
+  const best = known.map((k) => [dist(String(word).toLowerCase(), k.toLowerCase()), k]).sort((a, b) => a[0] - b[0])[0];
+  return best && best[0] <= (String(word).length <= 4 ? 1 : 2) ? best[1] : null;
+}
+
+/** Refuse a setting the engine does not know: a misspelt key would otherwise be ignored without a word. */
+function onlyKeys(obj, known, what) {
+  for (const key of Object.keys(obj)) {
+    if (known.includes(key)) continue;
+    const near = closest(key, known);
+    throw new Error(`rasm: ${what} has an unknown setting "${key}".${near ? ` Did you mean "${near}"?` : ''} Settings of ${what}: ${known.join(', ')}.`);
+  }
+}
+
 /**
  * Check a figure definition and return it. Throws with a plain-language message that says what to fix.
+ * Everything the definition holds is checked here, before build() runs: a wrong name or a wrong shape of value is
+ * refused with the field's name and what it takes, never ignored.
  */
 export function figure(def) {
   if (def && def.__rasm) return def;
   if (!def || typeof def !== 'object') throw new Error('rasm: a figure module must export default a definition object: export default { id, build(k) { ... } }.');
   if (typeof def.id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(def.id)) throw new Error(`rasm: figure id must start with a lowercase letter and then use only lowercase letters, digits and dashes (for example "desk-lamp"), got ${JSON.stringify(def.id)}.`);
   if (typeof def.build !== 'function') throw new Error('rasm: figure needs a build(k) function that makes its parts.');
-  for (const key of Object.keys(def)) if (!DEF_KEYS.includes(key)) throw new Error(`rasm: figure has an unknown field "${key}". Known fields: ${DEF_KEYS.join(', ')}.`);
+  for (const key of Object.keys(def)) {
+    if (DEF_KEYS.includes(key)) continue;
+    const near = closest(key, DEF_KEYS);
+    throw new Error(`rasm: figure has an unknown field "${key}".${near ? ` Did you mean "${near}"?` : ''} Known fields: ${DEF_KEYS.join(', ')}.`);
+  }
+  if (def.title !== undefined && typeof def.title !== 'string') throw new Error(`rasm: title must be a string (the sentence a screen reader says), got ${show(def.title)}.`);
   if (def.style && typeof def.style === 'string' && !STYLE_NAMES.includes(def.style)) throw new Error(`rasm: there is no style "${def.style}". Styles: ${STYLE_NAMES.join(', ')}.`);
-  const introType = typeof def.intro === 'string' ? def.intro : def.intro?.type;
-  if (introType && !INTROS.includes(introType)) throw new Error(`rasm: there is no intro "${introType}". Intros: ${INTROS.join(', ')}.`);
-  if (def.accent) hex(def.accent);
+  if (def.style !== undefined && typeof def.style !== 'string' && !isObject(def.style)) throw new Error(`rasm: style must be a name (${STYLE_NAMES.join(', ')}) or an object like { extends: 'spot', plate: '#0b1020' }, got ${show(def.style)}.`);
+  if (def.theme !== undefined && !THEMES.includes(def.theme)) throw new Error(`rasm: there is no theme ${show(def.theme)}. Themes: ${THEMES.join(', ')} (auto follows the visitor's system setting).`);
+  if (def.accent !== undefined) { try { hex(def.accent); } catch { throw new Error(`rasm: accent ${show(def.accent)} is not a colour. Write it as '#rrggbb' (or '#rgb'), for example '#f5821f'.`); } }
+  if (def.intro !== undefined) {
+    if (typeof def.intro === 'string') { if (!INTROS.includes(def.intro)) throw new Error(`rasm: there is no intro "${def.intro}". Intros: ${INTROS.join(', ')}.`); }
+    else if (isObject(def.intro)) checkIntro(def.intro, 'intro', true);
+    else throw new Error(`rasm: intro must be a name (${INTROS.join(', ')}) or an object { ${INTRO_KEYS.join(', ')} }, got ${show(def.intro)}.`);
+  }
+  if (def.duration !== undefined && !(isNumber(def.duration) && def.duration > 0)) throw new Error(`rasm: duration must be a positive number of seconds, got ${show(def.duration)}.`);
+  if (def.camera !== undefined) {
+    const c = def.camera;
+    if (!isObject(c)) throw new Error(`rasm: camera must be an object such as { view: 'front' } or { azimuth: -30, elevation: 25, zoom: 1.2 }, got ${show(c)}.${typeof c === 'string' && Object.hasOwn(VIEWS, c) ? ` For that view write camera: { view: '${c}' }.` : ''}`);
+    onlyKeys(c, CAMERA_KEYS, 'camera');
+    if (c.view !== undefined && !(typeof c.view === 'string' && Object.hasOwn(VIEWS, c.view))) throw new Error(`rasm: there is no camera view ${show(c.view)}. Views: ${Object.keys(VIEWS).join(', ')}.`);
+    if (c.azimuth !== undefined && !isNumber(c.azimuth)) throw new Error(`rasm: camera.azimuth must be a number of degrees (-45 looks from the front right), got ${show(c.azimuth)}.`);
+    if (c.elevation !== undefined && !(isNumber(c.elevation) && c.elevation >= 0 && c.elevation <= 90)) throw new Error(`rasm: camera.elevation must be a number of degrees from 0 (eye level) to 90 (straight down), got ${show(c.elevation)}.`);
+    if (c.zoom !== undefined && !(isNumber(c.zoom) && c.zoom > 0)) throw new Error(`rasm: camera.zoom must be a number above 0 (1 fits the figure to the frame, 2 is twice as close), got ${show(c.zoom)}.`);
+  }
+  if (def.fit !== undefined) {
+    const fit = def.fit;
+    if (!isObject(fit)) throw new Error(`rasm: fit must be an object such as { pad: 0.2, include: [[0, 0, 5]] }, got ${show(fit)}.`);
+    onlyKeys(fit, FIT_KEYS, 'fit');
+    if (fit.pad !== undefined && !(isNumber(fit.pad) && fit.pad >= 0)) throw new Error(`rasm: fit.pad must be a number, zero or more (the default 0.14 leaves 14% of the figure's size free on every side), got ${show(fit.pad)}. To come closer use camera: { zoom }.`);
+    if (fit.include !== undefined) {
+      const point = (q) => Array.isArray(q) && q.length === 3 && q.every(isNumber);
+      if (!Array.isArray(fit.include) || !fit.include.every(point)) throw new Error(`rasm: fit.include must be a list of points, each [x, y, z], as in include: [[0, 0, 5]], got ${show(fit.include)}.${point(fit.include) ? ' One point still needs the outer brackets: include: [[x, y, z]].' : ''}`);
+    }
+  }
+  if (def.stage !== undefined && typeof def.stage !== 'boolean') {
+    const st = def.stage;
+    if (!isObject(st)) throw new Error(`rasm: stage must be false (no floor grid, no footprint) or an object { ${STAGE_KEYS.join(', ')} }, got ${show(st)}.`);
+    onlyKeys(st, STAGE_KEYS, 'stage');
+    if (st.grid !== undefined && typeof st.grid !== 'boolean' && !(isNumber(st.grid) && st.grid > 0)) throw new Error(`rasm: stage.grid must be true, false or the size of one square of the grid (a number above 0), got ${show(st.grid)}.`);
+    if (st.footprint !== undefined && typeof st.footprint !== 'boolean' && !(isNumber(st.footprint) && st.footprint > 0)) throw new Error(`rasm: stage.footprint must be true, false or its margin around the figure (a number above 0), got ${show(st.footprint)}.`);
+    if (st.seams !== undefined && typeof st.seams !== 'boolean') throw new Error(`rasm: stage.seams must be true or false, got ${show(st.seams)}.`);
+  }
+  if (def.states !== undefined) {
+    if (!isObject(def.states)) throw new Error(`rasm: states must be an object of named states, such as { open: { mode: 'tween', dur: 0.6 }, count: { mode: 'step' } }, got ${show(def.states)}.`);
+    new States(def.states);   // every state is checked now, not after build() has run
+  }
+  if (def.on !== undefined) {
+    if (!isObject(def.on)) throw new Error(`rasm: on must be an object of handlers, such as { click(id, s) { s.toggle('open'); } }, got ${show(def.on)}.`);
+    for (const [kind, handler] of Object.entries(def.on)) {
+      if (!EVENTS.includes(kind)) {
+        const meant = EVENT_GUESS[kind.toLowerCase()] || closest(kind, EVENTS);
+        throw new Error(`rasm: on.${kind} is not an event, so it would never be called. Events: ${EVENTS.join(', ')}.${meant ? ` Did you mean on.${meant}?` : ''}${meant === 'down' ? ' (A press is on.down, then on.up; update(f) reads it with f.press(id).)' : ''}`);
+      }
+      if (typeof handler !== 'function') throw new Error(`rasm: on.${kind} must be a function, on: { ${kind}(id, s) { ... } }, got ${show(handler)}.`);
+    }
+  }
+  if (def.update !== undefined && typeof def.update !== 'function') throw new Error(`rasm: update must be a function, update(f) { ... }, got ${show(def.update)}.`);
   if (def.hero !== undefined && def.hero !== false) throw new Error(`rasm: in the definition, hero can only be false (a still with no interactive part), got ${JSON.stringify(def.hero)}. To make a part the hero, call .hero() on it in build().`);
-  if (def.demo && !Array.isArray(def.demo)) throw new Error('rasm: demo must be a list of steps like { at: 2, click: "lid" }.');
+  if (def.demo !== undefined && !Array.isArray(def.demo)) throw new Error(`rasm: demo must be a list of steps like [{ at: 2, click: "lid" }], got ${show(def.demo)}.`);
+  if (def.aspect !== undefined && !(isNumber(def.aspect) && def.aspect > 0) && !(typeof def.aspect === 'string' && /^\s*\d+(\.\d+)?\s*(\/\s*\d+(\.\d+)?\s*)?$/.test(def.aspect))) throw new Error(`rasm: aspect must be the frame's width / height, such as '4 / 3' or '1 / 1', got ${show(def.aspect)}.`);
+  if (def.seed !== undefined && !isNumber(def.seed)) throw new Error(`rasm: seed must be a number, got ${show(def.seed)}.`);
   return Object.freeze({ ...def, __rasm: true });
 }
 

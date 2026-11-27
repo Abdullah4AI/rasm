@@ -12,11 +12,11 @@ wrong in plain words; `rasm verify` runs it for real.
 | `style` | name or object | `'ink'` | `ink` `spot` `bits` `duo` `tint` `block` `xray` `dots` `sketch`, or `{ extends, ... }` (see styles.md) |
 | `accent` | `'#rrggbb'` | `'#f5821f'` | the one colour; the style derives every other tone |
 | `theme` | `'auto'` `'light'` `'dark'` | `'auto'` | auto follows the visitor's system setting |
-| `camera` | object | iso | `{ view, azimuth, elevation, zoom }`; views: `iso` `dimetric` `low` `high` `front` `side` `top` |
-| `stage` | object or `false` | grid + footprint | `{ grid: true or step, footprint: true or margin, seams: false }` (seams: the lines where parts meet) |
+| `camera` | object | iso | `{ view, azimuth, elevation, zoom }`; views: `iso` `dimetric` `low` `high` `front` `side` `top`. `elevation` is 0 (eye level) to 90 (straight down), `zoom` is above 0 |
+| `stage` | object or `false` | grid + footprint | `{ grid: true, false or step, footprint: true, false or margin, seams: false }` (seams: the lines where parts meet) |
 | `intro` | name or object | `'assemble'` | `assemble` `trace` `wipe` `pop` `fade` `rise` `none`, or `{ type, dur, stagger, delay, from, dist, out }` |
 | `duration` | seconds | fits the intro and the demo | length of the scripted loop (demo, video) |
-| `fit` | object | | `{ pad: 0.14, include: [[x, y, z], ...] }` points the frame must contain |
+| `fit` | object | | `{ pad: 0.14, include: [[x, y, z], ...] }`: the free margin on every side, and points the frame must contain (a list of points, even for one) |
 | `build(k)` | function | required | make the parts; may return references, given back as `f.refs` |
 | `states` | object | | named values that events push and springs smooth (motion.md) |
 | `on` | object | | `{ hover(id, s), leave(id, s), down(id, s), up(id, s), click(id, s) }` |
@@ -27,7 +27,11 @@ wrong in plain words; `rasm verify` runs it for real.
 | `aspect` | string | `'4 / 3'` | the frame's shape when the host element has no height of its own |
 | `seed` | number | 1 | changes the random-looking detail of styles (digits, grain, pencil wobble) |
 
-Unknown fields are rejected, so a typo cannot hide.
+Unknown fields are rejected, so a typo cannot hide. That holds inside the fields too: an unknown setting of
+`camera`, `fit`, `stage`, `intro`, `states` or `on` (`camera: { azimut: 20 }`, `on: { press() {} }`), a value of
+the wrong shape (`camera: 'front'`, `fit: { include: [0, 0, 5] }`, `stage: 'none'`) and a name that does not exist
+(`theme: 'night'`) all stop the figure before `build` runs, with the field, what it takes and often the word that
+was meant.
 
 ## Space
 
