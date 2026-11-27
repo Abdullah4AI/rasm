@@ -1059,7 +1059,17 @@ export function surface(fn, nu = 24, nv = 24, o = {}) {
     const loop = [border[0][0]];
     for (let v = nextOf.get(loop[0]); v !== loop[0] && v !== undefined && loop.length <= border.length; v = nextOf.get(v)) loop.push(v);
     const flat = loop.map((v) => [P[3 * v], P[3 * v + 1]]);
-    if (loop.length !== border.length || findCrossing([flat])) throw new Error('rasm: surface base needs a surface with one border that does not fold over itself when seen from above (z = f(x, y)).');
+    const fold = 'rasm: surface base needs a surface with one border that does not fold over itself when seen from above (z = f(x, y))';
+    if (loop.length !== border.length || findCrossing([flat]) || findTouch([flat])) throw new Error(`${fold}.`);
+    // seen from above it must cover some ground, and every piece of it must face up: a piece that faces down
+    // hangs over another, which the block under it would cut through
+    const span2 = spanOf(P);
+    if (!(Math.abs(signedArea(flat)) > 1e-9 * span2 * span2)) throw new Error(`${fold}: seen from above it covers no area (it stands upright like a wall).`);
+    for (let t = 0; t < sheet.indices.length; t += 3) {
+      const a = 3 * sheet.indices[t], b = 3 * sheet.indices[t + 1], c = 3 * sheet.indices[t + 2];
+      const z = (P[b] - P[a]) * (P[c + 1] - P[a + 1]) - (P[b + 1] - P[a + 1]) * (P[c] - P[a]);
+      if (z < -1e-9 * span2 * span2) throw new Error(`${fold}: near [${[P[a], P[a + 1], P[a + 2]].map((v) => Math.round(v * 1000) / 1000).join(', ')}] it overhangs.`);
+    }
     const out = Array.from(P), tri = Array.from(sheet.indices);
     const low = loop.map((v) => { out.push(P[3 * v], P[3 * v + 1], z0); return out.length / 3 - 1; });
     loop.forEach((a, i) => {

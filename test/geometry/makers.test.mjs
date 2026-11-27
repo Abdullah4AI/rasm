@@ -556,3 +556,11 @@ test('polyhedron: a face whose corners are listed in zig-zag order is refused, a
   assert.throws(() => S3.polyhedron(P, [[0, 1, 3, 2, 4], [5, 6, 7, 8, 9], ...walls]), /rasm: polyhedron face 0 lists its corners out of order/);
   assertClosed(S3.polyhedron(P, [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9], ...walls]), 'the same house in order');
 });
+
+test('surface base: a sheet that folds over, overhangs or stands upright is refused, not left open', () => {
+  assert.throws(() => S3.surface((u, v) => [Math.sin(u * 4), v, u * 2 + 1], 16, 4, { base: 0 }), /rasm: surface base needs a surface with one border that does not fold over itself/);
+  assert.throws(() => S3.surface((u, v) => [u, 0, v + 1], 4, 4, { base: 0 }), /rasm: surface base needs .*(no area|fold)/);
+  // an overhang inside, with a border that does not fold: pieces face down
+  assert.throws(() => S3.surface((u, v) => [u + 0.3 * Math.sin(u * 2 * Math.PI) * Math.sin(v * Math.PI), v, 1 + u], 24, 12, { base: 0 }), /rasm: surface base .*overhangs/);
+  assertClosed(S3.surface((u, v) => [u * 2, v * 2, 1 + 0.3 * Math.sin(u * 5)], 16, 8, { base: 0 }), 'a height field still builds');
+});
