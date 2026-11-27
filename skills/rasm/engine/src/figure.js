@@ -316,13 +316,15 @@ export class Figure {
     else L.uHidden.value.set(0, 0, 0);
     L.uSketch.value = look.sketch ? look.sketch.amp : 0;
     L.uPress.value = look.sketch ? look.sketch.press : 0;
+    L.uOver.value = look.sketch ? look.sketch.overshoot ?? 0 : 0;
     L.uSeed.value = def.seed ?? 1;
     F.uPlate.value.set(...look.plate);
     F.uSeed.value = def.seed ?? 1;
-    if (look.fill.steps) F.uSteps.value.set(look.fill.steps[0], look.fill.steps[1]);
+    const steps = look.fill.steps || [0.6, 0.02];
+    F.uSteps.value.set(steps[0], steps[1]);
     this.container.style.background = look.plateAlpha > 0 ? toHex(look.plate) : 'transparent';
     this.hasGlow = false;
-    for (const p of this.allParts) this.paint(p);
+    this.allParts.forEach((p, i) => { p.paintIndex = i; p.patternDone = null; this.paint(p); });
     this.container.setAttribute('data-rasm-style', look.name);
     this.container.setAttribute('data-rasm-theme', look.theme);
   }
@@ -331,14 +333,20 @@ export class Figure {
   paint(p) {
     const look = this.look;
     const hero = p.accented;
+    const mode = p.fillMode;
+    // a part painted with the solid accent fill takes the hero's line tone (ink on top of the colour);
+    // an accent part with no such fill (a stroke, a ghost, a style with no hero fill) is drawn in the accent tone
+    const solid = !!p.fill && !!look.hero.fill && ((hero && mode === 'auto') || mode === 'accent');
     if (p.lines) {
-      const force = p.toneForce ? TONE[p.toneForce] : hero ? TONE[look.hero.fill || look.hero.line === 'accent' ? look.hero.line : 'accent'] : -1;
+      const force = p.isFootprint && look.stage.footprintTone ? TONE[look.stage.footprintTone]
+        : p.toneForce ? TONE[p.toneForce] : solid ? TONE[look.hero.line] ?? TONE.ink : hero || mode === 'accent' ? TONE.accent : -1;
       const isGuideGrid = p.isGuide && !p.isFootprint;
+      const width = p.widthScale * ((hero || mode === 'accent') && !p.toneForce ? look.hero.width ?? 1 : 1);
       for (const m of [p.lines.material, p.echo.material]) {
         m.uniforms.uForceTone.value = force;
-        m.uniforms.uWidthScale.value = p.widthScale;
+        m.uniforms.uWidthScale.value = width;
         m.uniforms.uDash.value.set(p.dashes ? p.dashes[0] : 0, p.dashes ? p.dashes[1] : 0);
-        m.uniforms.uOccluded.value = 1;
+        m.uniforms.uOccluded.value = p.isGuide ? 2 : 1;        // the floor grid never shows through objects, even in x-ray
       }
       p.echo.userData.on = !!(look.sketch && look.sketch.passes > 1) && !isGuideGrid;
       if (p.isGuide) {
@@ -349,33 +357,42 @@ export class Figure {
     }
     if (p.fill) {
       const u = p.fill.material.uniforms;
-      const mode = p.fillMode;
-      let patterned = !!look.pattern && p.patternOpt !== false && !p.decal;
+      // a pattern is printed on faces the style paints (not on a custom colour, a solid ink part or a quiet guide part)
+      let patterned = !!look.pattern && p.patternOpt !== false && !p.decal
+        && (mode === 'auto' || mode === 'plate' || mode === 'accent') && p.toneForce !== 'guide';
       p.fill.visible = mode !== 'none';
       u.uShade.value = 0;
       const ramp = (r) => { u.uShade.value = 1; r.forEach((c, i) => u.uRamp.value[i].set(c[0], c[1], c[2])); };
       const flat = (c) => { u.uShade.value = 0; u.uColor.value.set(c[0], c[1], c[2]); };
       let glow = false;
-      if ((hero && mode === 'auto') || mode === 'accent') {
-        if (look.hero.fill) {
-          if (look.fill.shade && look.hero.ramp) ramp(look.hero.ramp); else flat(look.hero.fill);
-          patterned = patterned && look.pattern.type === 'hatch';
-          glow = true;
-        } else if (look.fill.shade) ramp(look.fill.ramp); else flat(look.plate);
+      if (solid) {
+        // the hero keeps its own three tones in every style, so a solid accent part still shows its form
+        if (look.hero.ramp) ramp(look.hero.ramp); else flat(look.hero.fill);
+        patterned = patterned && look.pattern.type === 'hatch';
+        glow = true;
       } else if (mode === 'plate') flat(look.plate);
-      else if (mode === 'ink') flat(look.inkFill || [0.086, 0.086, 0.09]);
+      else if (mode === 'ink') flat(look.inkFill || look.tones.contour.color);
       else if (typeof mode === 'string' && mode[0] === '#') flat(hex(mode));
       else if (look.fill.shade) ramp(look.fill.ramp);
       else flat(look.plate);
 
       if (patterned) {
         const pat = { ...look.pattern, ...(typeof p.patternOpt === 'object' ? p.patternOpt : {}) };
+        // a part may switch between wall patterns (bits, digits, cells, dots) but not turn hatching into print or back
+        if ((pat.type === 'hatch') !== (look.pattern.type === 'hatch')) pat.type = look.pattern.type;
         p.patternSpec = pat;
         u.uPattern.value = PATTERN_ID[pat.type] || 0;
-        const ink = hero && look.hero.hatch ? look.hero.hatch : pat.ink;
+        const tinted = (hero || mode === 'accent') && look.hero.hatch;
+        const ink = tinted ? look.hero.hatch : pat.ink;
         u.uInk.value.set(ink[0], ink[1], ink[2]);
         u.uInkAlpha.value = pat.alpha ?? 1;
-        if (pat.spacing) u.uHatchDir.value.set(1, 1, pat.spacing);
+        u.uCells.value = pat.cells ?? 0.42;
+        if (pat.type === 'hatch') {
+          // each part is hatched at its own slightly different angle, as a hand would
+          const n = Math.sin((p.paintIndex ?? 0) * 12.9898 + (this.def.seed ?? 1) * 4.1) * 43758.5453;
+          const jitter = (n - Math.floor(n) - 0.5) * 2 * (pat.jitter ?? 7);
+          u.uHatch.value.set(MathUtils.degToRad((pat.angle ?? 52) + jitter), pat.spacing ?? 4.6, pat.width ?? 0.95, tinted ? look.hero.hatchBias ?? 0 : 0);
+        }
       } else { u.uPattern.value = 0; p.patternSpec = null; }
 
       p.fill.layers.set(p.occlude ? LAYER.fill : LAYER.soft);
@@ -546,26 +563,76 @@ export class Figure {
 
   updatePatterns(t) {
     this.fillUniforms.uTick.value = Math.floor(t * 2.5);
-    if (!this.look.pattern) return;
-    for (const p of this.allParts) {
-      if (!p.fill || !p.patternSpec || p.patternDone === this.viewH + ':' + this.look.name) continue;
-      const pat = p.patternSpec;
-      const cell = (pat.cell ?? 0.014) * (this.fitTarget?.viewH || this.viewH);
-      const u = p.fill.material.uniforms;
-      const rowH = cell * 1.45;
-      let band = pat.band;
-      if (!band && pat.type !== 'hatch') {
-        const [z0, z1] = p.zRange || [0, 0];
-        const h = z1 - z0;
-        // By default only low slabs (plinths, cases, trays) carry a band: one row, centred on the wall.
-        // Taller parts stay clean unless the author gives a band with .pattern({ band: [z0, z1] }).
-        if (h < rowH * 1.25 || h > rowH * 3.2) { u.uPattern.value = 0; p.patternDone = this.viewH + ':' + this.look.name; continue; }
-        const mid = (z0 + z1) / 2;
-        band = [mid - rowH / 2, mid + rowH / 2];
+    const rest = this.fitTarget?.viewH || this.viewH;          // the rest framing: pattern sizes do not change while the hand zooms
+    // sketch: one noise unit is about 40 CSS px of the rest framing
+    this.lineUniforms.uWobble.value = this.pipe.cssH / rest / 40;
+    const pat0 = this.look.pattern;
+    if (!pat0) return;
+    if (pat0.type === 'hatch') {
+      // hatching is drawn in screen space; anchoring it to each part's origin makes it travel with the part
+      for (const p of this.allParts) {
+        if (!p.fill || !p.patternSpec || !p.node.visible) continue;
+        const w = p.node.getWorldPosition(new Vector3());
+        const [x, y] = this.project(w.x, w.y, w.z);
+        p.fill.material.uniforms.uAnchor.value.set(x, this.pipe.cssH - y);
       }
-      if (pat.type === 'hatch') band = [-1e6, 1e6];
-      u.uBand.value.set(band[0], band[1], cell, pat.density ?? 0.8);
-      p.patternDone = this.viewH + ':' + this.look.name;
+      return;
+    }
+    const key = `${rest}:${this.pipe.cssH}:${this.pipe.dpr}:${this.look.name}`;
+    const pxPerUnit = this.pipe.cssH / rest;                   // CSS px per world unit at rest
+    for (const p of this.allParts) {
+      if (!p.fill || !p.patternSpec || p.patternDone === key) continue;
+      p.patternDone = key;
+      const pat = p.patternSpec;
+      const u = p.fill.material.uniforms;
+      u.uPattern.value = PATTERN_ID[pat.type] || 0;
+      // The glyph row: digits are `cell` wide (as a share of the frame height) and 1.45 times as tall, the same
+      // size on every part, like one font. A digit under about 7.6 device px tall loses the hole in its zero, so
+      // the type is then drawn larger if the wall has room, or left out.
+      const minRow = 7.6 / this.pipe.dpr / pxPerUnit / 0.8;    // 0.8: an upright wall is foreshortened in a raised view
+      const rowH = Math.max((pat.cell ?? 0.0105) * rest * 1.45, minRow);
+      // where the part's four outer walls are flat (between rounded corners, under a fillet), measured once from its points
+      if (!p.wallSpans && p.localPoints) {
+        const P = p.localPoints;
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); y0 = Math.min(y0, P[i + 1]); y1 = Math.max(y1, P[i + 1]); }
+        const eps = 1e-4 * Math.max(x1 - x0, y1 - y0, 1e-9);
+        let zLo = -Infinity, zHi = Infinity, walls = 0;
+        const span = (axis, value) => {
+          let lo = Infinity, hi = -Infinity, a = Infinity, b = -Infinity;
+          for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + axis] - value) < eps) { lo = Math.min(lo, P[i + 1 - axis]); hi = Math.max(hi, P[i + 1 - axis]); a = Math.min(a, P[i + 2]); b = Math.max(b, P[i + 2]); }
+          if (!(hi - lo > eps && b - a > eps)) return [1, -1];
+          zLo = Math.max(zLo, a); zHi = Math.min(zHi, b); walls++;
+          return [lo, hi];
+        };
+        const neg = ([lo, hi]) => (hi > lo ? [-hi, -lo] : [lo, hi]);     // u runs left to right as you face the wall
+        p.wallSpans = { box: [x0, x1, y0, y1], y: [...span(1, y0), ...neg(span(1, y1))], x: [...span(0, x1), ...neg(span(0, x0))], z: walls ? [zLo, zHi] : null };
+      }
+      let band = pat.band;
+      u.uEdge.value = 0;
+      if (!band) {
+        const [z0, z1] = p.wallSpans?.z || p.zRange || [0, 0];
+        const h = z1 - z0;
+        // By default a part carries one row of type: a little below the middle of a low slab (plinth, case, tray),
+        // low on the wall of a taller part. A part too short for the type gets none. A really tall part is not
+        // printed across: in "bits" its side walls get a few columns of cells up the front edge instead
+        // (pattern.edge columns; 0 switches that off). The author can place a row anywhere with .pattern({ band: [z0, z1] }).
+        if (h < rowH * 1.25) { u.uPattern.value = 0; continue; }
+        if (h > rowH * 12) {
+          const cols = pat.type === 'bits' ? pat.edge ?? 0 : 0;
+          if (!(cols > 0) || !p.wallSpans?.z) { u.uPattern.value = 0; continue; }
+          u.uEdge.value = cols;
+          u.uBand.value.set(z0 + h * 0.04, z1 - h * 0.04, rowH / 1.45, 1);
+        } else {
+          const mid = z0 + Math.min(h * 0.48, rowH * 2);
+          band = [mid - rowH / 2, mid + rowH / 2];
+        }
+      }
+      if (band) {
+        const row = band[1] - band[0];
+        u.uBand.value.set(band[0], band[1], row / 1.45, pat.density ?? 1);
+      }
+      if (p.wallSpans) { u.uBox.value.set(...p.wallSpans.box); u.uSpanY.value.set(...p.wallSpans.y); u.uSpanX.value.set(...p.wallSpans.x); }
     }
   }
 

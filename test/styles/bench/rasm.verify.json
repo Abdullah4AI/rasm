@@ -1,0 +1,17 @@
+{
+  "figure": "style-bench",
+  "source": "sha256:a785e4fa55f9808841c6384eac6d04598cfdc17219f183c964b7ca12554c44b8",
+  "verifier": "0.1.0",
+  "engine": "0.1.0",
+  "when": "2026-11-27T15:12:34.867Z",
+  "result": "pass",
+  "counts": {
+    "pass": 28,
+    "warn": 0,
+    "fail": 0,
+    "skip": 0
+  },
+  "failed": [],
+  "warned": [],
+  "skipped": []
+}

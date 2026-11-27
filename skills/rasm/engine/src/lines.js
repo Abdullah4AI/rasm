@@ -26,8 +26,10 @@ uniform float uWidths[${TONE_COUNT}];   // css px
 uniform float uForceTone;     // >= 0 forces every line of this part to one tone
 uniform float uWidthScale;
 uniform float uSketch;        // 0 = clean; > 0 = hand wobble in css px
+uniform float uOver;          // sketch: how far a stroke runs past its ends, css px
+uniform float uWobble;        // sketch: object units -> noise space (one noise unit is about 40 css px at rest)
 uniform float uSeed;
-uniform float uPass;          // sketch draws each stroke twice with a different wobble
+uniform float uPass;          // sketch draws each stroke twice; the second pass wanders differently
 
 attribute vec3 aA;
 attribute vec3 aB;
@@ -46,11 +48,14 @@ varying vec4 vArc;
 varying float vTone;
 varying vec3 vWA;
 varying vec3 vWB;
+varying vec3 vQA;             // sketch: noise-space position of each end
+varying vec3 vQB;
 
 float hash11(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453123); }
-vec2 wobble(float id, float arc, float seed) {
-  float f = arc * 1.7 + id * 13.0 + seed * 7.0;
-  return vec2(sin(f * 1.3 + hash11(id + seed) * 6.2831), cos(f * 0.9 + hash11(id * 1.7 + seed) * 6.2831));
+// A slow drift that depends only on where a point is, so segments that share a point stay joined.
+vec2 drift(vec3 q, float seed) {
+  return vec2(sin(dot(q, vec3(1.7, 2.3, 1.1)) + seed * 5.1) + 0.5 * sin(dot(q, vec3(-3.1, 1.3, 2.9)) + seed * 2.3),
+              sin(dot(q, vec3(2.1, -1.9, 1.5)) + seed * 3.7) + 0.5 * sin(dot(q, vec3(1.1, 3.7, -2.3)) + seed * 7.9)) / 1.5;
 }
 
 void main() {
@@ -79,27 +84,45 @@ void main() {
   }
   if (uForceTone >= 0.0) tone = uForceTone;
 
+  // the hidden-line test reads the scene at the true line, not at the hand-moved one
+  vPA = pA;
+  vPB = pB;
+  float bow = 0.0;
   if (uSketch > 0.0) {
     float amp = uSketch * uDpr;
-    pA += wobble(aArc.w, aArc.x, uSeed + uPass * 3.1) * amp;
-    pB += wobble(aArc.w, aArc.y, uSeed + uPass * 3.1) * amp;
-  }
+    float seed = uSeed + uPass * 3.1;
+    vQA = aA * uWobble;
+    vQB = aB * uWobble;
+    pA += drift(vQA, seed) * amp;
+    pB += drift(vQB, seed) * amp;
+    bow = amp;
+    // a hand does not stop exactly at the corner: strokes run a little past both ends (not the facets of a curved outline)
+    if (uOver > 0.0 && (kind < 0.5 || kind > 1.5)) {
+      vec2 e = pB - pA;
+      float el = length(e);
+      if (el > 1e-4) {
+        e /= el;
+        float over = uOver * uDpr * (0.4 + 1.2 * hash11(aArc.w * 1.37 + seed));
+        if (aArc.x <= 1e-7) pA -= e * over;
+        if (aArc.y >= aArc.z * 0.999999) pB += e * over;
+      }
+    }
+  } else { vQA = vec3(0.0); vQB = vec3(0.0); }
 
   int ti = int(tone + 0.5);
   float hw = 0.5 * uWidths[ti] * uWidthScale * uDpr;
+  if (uSketch > 0.0 && uPass > 0.5) hw *= 0.8;
   vec2 d = pB - pA;
   float len = length(d);
   vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
   vec2 nrm = vec2(-dir.y, dir.x);
-  float pad = max(hw, 0.5) + 1.0;
+  float pad = max(hw, 0.5) + 1.0 + bow;
   float sx = position.x * 2.0 - 1.0;
   vec2 p = mix(pA, pB, position.x) + dir * sx * pad + nrm * position.y * pad;
 
   vP = vec2(position.x * len + sx * pad, position.y * pad);
   vLen = len;
   vHW = hw;
-  vPA = pA;
-  vPB = pB;
   vZ = vec2(nA.z, nB.z);
   vArc = aArc;
   vTone = tone;
@@ -115,7 +138,7 @@ uniform vec2 uRes;
 uniform float uDpr;
 uniform sampler2D uDepth;
 uniform float uDepthBias;
-uniform float uOccluded;                // 0 = lines ignore the depth pass (overlays)
+uniform float uOccluded;                // 0 = lines ignore the depth pass (overlays), 1 = hidden where covered, 2 = also never drawn as hidden lines
 uniform vec3 uColors[${TONE_COUNT}];
 uniform float uAlphas[${TONE_COUNT}];
 uniform float uOpacity;
@@ -143,18 +166,30 @@ varying vec4 vArc;
 varying float vTone;
 varying vec3 vWA;
 varying vec3 vWB;
+varying vec3 vQA;
+varying vec3 vQB;
 
 float hash11(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453123); }
 
 void main() {
   float s = clamp(vP.x, 0.0, vLen);
-  float dist = length(vec2(vP.x - s, vP.y));
+  float f = vLen > 0.0 ? s / vLen : 0.0;
+  float across = vP.y;
+  float soft = 0.5;
+  vec3 q = vec3(0.0);
+  if (uSketch > 0.0) {
+    // the stroke bows a little between its ends, each pass its own way
+    q = mix(vQA, vQB, f);
+    float ph = uSeed + uPass * 4.7;
+    across -= uSketch * uDpr * 0.7 * (sin(dot(q, vec3(2.9, 1.7, -2.1)) + ph) + 0.6 * sin(dot(q, vec3(-4.3, 5.1, 3.7)) + ph * 1.9)) / 1.6;
+    soft = 0.62;                        // graphite has a slightly softer edge than ink
+  }
+  float dist = length(vec2(vP.x - s, across));
   float hw = max(vHW, 0.5);
-  float cover = 1.0 - smoothstep(hw - 0.5, hw + 0.5, dist);
+  float cover = 1.0 - smoothstep(hw - 0.5, hw + soft, dist);
   cover *= min(1.0, vHW / 0.5);         // lines thinner than a pixel keep their energy as alpha
   if (cover <= 0.001) discard;
 
-  float f = vLen > 0.0 ? s / vLen : 0.0;
   int ti = int(vTone + 0.5);
   vec3 col = uColors[ti];
   float alpha = uAlphas[ti] * uOpacity;
@@ -174,7 +209,7 @@ void main() {
     scene = max(scene, texture2D(uDepth, uv + vec2(0.0, tap.y)).x);
     scene = max(scene, texture2D(uDepth, uv - vec2(0.0, tap.y)).x);
     if (z > scene + uDepthBias) {
-      if (uHidden.x <= 0.0) discard;
+      if (uHidden.x <= 0.0 || uOccluded > 1.5) discard;
       col = uHiddenColor;
       alpha *= uHidden.x;
       if (uHidden.y > 0.0) {
@@ -211,11 +246,13 @@ void main() {
   }
 
   if (uSketch > 0.0) {
-    float n = hash11(vArc.w * 3.7 + floor(arc * 2.5) + uSeed + uPass * 17.0);
-    float wave = 0.5 + 0.5 * sin(arc * 2.1 + vArc.w * 5.0 + uPass * 2.0);
-    alpha *= mix(1.0, 0.55 + 0.45 * wave, uPress) * (0.86 + 0.14 * n);
+    // pressure comes and goes slowly along the stroke; the second pass is a lighter touch
+    float ph = uSeed * 1.3 + uPass * 9.1;
+    float wave = 0.5 + 0.5 * (sin(dot(q, vec3(3.1, -2.3, 1.9)) + ph) * 0.65 + sin(dot(q, vec3(-5.7, 4.1, 6.3)) + ph * 2.1) * 0.35);
+    alpha *= mix(1.0, 0.3 + 0.7 * wave, uPress);
+    if (uPass > 0.5) alpha *= 0.62;
     float grain = hash11(dot(floor(gl_FragCoord.xy / max(uDpr, 1.0)), vec2(12.9898, 78.233)) + uSeed);
-    alpha *= 0.72 + 0.28 * grain;
+    alpha *= 0.7 + 0.3 * grain;         // paper tooth
   }
 
   float a = cover * alpha;
@@ -247,6 +284,8 @@ export function sharedLineUniforms() {
     uHiddenColor: { value: new Vector3(0.5, 0.5, 0.5) },
     uPxPerUnit: { value: 100 },
     uSketch: { value: 0 },
+    uOver: { value: 0 },
+    uWobble: { value: 1 },
     uSeed: { value: 0 },
     uPress: { value: 0 },
   };
