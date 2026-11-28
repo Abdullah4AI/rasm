@@ -53,6 +53,12 @@ hidden parts and parts faded below one half are passed through; a hero painted i
 (`.fillWith('plate')`) is still hit, and still hides what is behind it. A hero can answer without the accent
 look: `.hero('frame').accent(false)`.
 
+**A hit area** is a solid that is only a target: `k.box(4.6, 1.2, 2.6).hit('bike')` is not drawn, hides nothing
+and does not count for the frame, and the pointer hits it as it hits the hero `bike`. Use one where the drawn hero
+is a poor target: a whole object that should answer anywhere, the air between the spokes of a wheel, a part only
+a few pixels wide. Place it like any solid, round the thing to click; a part in front of it still blocks the
+pointer. The scripted cursor and the keyboard go to the drawn parts of the hero first.
+
 A part in front of the hero blocks the pointer, exactly as it hides the hero's lines. `fig.locate('lid')` returns a
 point in CSS px where the hero is really under the pointer (the middle of it when that is visible), or `null` when it
 is completely covered: `rasm verify` fails a figure whose hero cannot be reached.

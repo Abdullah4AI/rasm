@@ -136,7 +136,8 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
 - **Parts may overlap.** Where two parts meet or pass through each other the engine draws the seam, so a spout can
   simply be pushed into the kettle. Overlap clearly (a few percent of the part's size) or leave a clear gap:
   surfaces that almost touch speckle. In a vessel with an open mouth, stop the spout at the wall or it shows inside.
-- **Identity and look**: `.name('lid')`, `.hero()`, `.accent()`, `.tone('detail')`, `.dash()`, `.ghost()`,
+- **Identity and look**: `.name('lid')`, `.hero()`, `.hit('lid')` (an invisible solid that answers the pointer as
+  that hero: the whole object, the air between spokes), `.accent()`, `.tone('detail')`, `.dash()`, `.ghost()`,
   `.fillWith('plate' | 'none' | 'ink' | 'shade' | 'accent')` (`'shade'`: dark in every theme, for tyres, openings
   and dark glass). Leave colour to the style: a figure made well works in all nine
   (`references/styles.md`).
@@ -145,8 +146,8 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
   helpers `f.ramp(t, t0, t1)`, `f.pulse(...)`, `f.clamp`, `f.lerp`. Only these five pose a part in `update`: the
   build-time calls (`.at()`, `.rot()`, `.scale()`, `.hide()` ...) throw there and name the one to use. On a group
   they reach every part in it. A part that should appear later gets `.hide()` in `build` and is shown with
-  `.alpha(a)` in `update`. Demo steps: `hover`, `click`, `hold`, `move`, `turn`, `leave`. Leave `duration` out and
-  the loop fits the demo.
+  `.alpha(a)` in `update`. Demo steps: `hover`, `click`, `hold`, `move`, `turn`, `leave` (add
+  `aim: 'partName'` to land the cursor on one part of a hero). Leave `duration` out and the loop fits the demo.
 - If a move takes a part outside the rest silhouette (a lid swinging open, a drawer sliding out), tell the frame:
   `fit: { include: [[x, y, z]] }` with the far point.
 - Identical parts that each answer on their own (the keys of a keypad) take numbered hero ids,

@@ -179,6 +179,9 @@ states that need no handler: `f.hover(id)`, `f.press(id)`, `f.on(id)`, `f.clicks
 - `at` is when the cursor **arrives**. It sets off 0.6 s earlier (0.75 s for its first entrance, from below the
   frame), or as soon as the step before has finished. It lands on a point where the hero is really visible and follows
   the hero if the hero moves.
+- A hero made of several parts is aimed at its middle. To choose the part, add `aim` with its name to a `hover`,
+  `click`, `hold` or `move`: `{ at: 3.8, click: 'wheels', aim: 'pedal' }`. Going from one part to another of the
+  same hero moves the cursor and fires no events; a wrong name, or a part of another hero, is an error.
 - A step cannot start before the one before it has finished, and nothing may run past `duration`. Both are errors
   that say which time to use instead, as are unknown hero ids and misspelt keys. Leave `duration` out and the loop
   is made long enough for the demo and the loop's ending, so there is no sum to do.

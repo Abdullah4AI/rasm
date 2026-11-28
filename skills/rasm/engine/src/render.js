@@ -21,7 +21,8 @@ import { SeamPass } from './seams.js';
 
 // fill: faces that hide what is behind. soft: faces that hide nothing. fade: faces of a part its author is fading
 // this frame (they hide in proportion to their opacity). glow: accent faces that glow. line: every line mesh.
-export const LAYER = { fill: 0, line: 1, glow: 2, soft: 3, fade: 4 };
+// hit: faces of invisible pointer targets, which no pass draws and only the pointer's ray meets.
+export const LAYER = { fill: 0, line: 1, glow: 2, soft: 3, fade: 4, hit: 5 };
 
 const FS_VERT = /* glsl */ `
 varying vec2 vUv;

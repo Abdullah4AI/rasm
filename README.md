@@ -237,8 +237,9 @@ What has not been tested is listed under the limits below.
 
 ## Limits, honestly
 
-- **No boolean operations.** You cannot subtract one solid from another. Holes come from 2D shapes with
-  holes, extruded; everything else is built from separate parts.
+- **No boolean operations on solids.** You cannot subtract one solid from another. Flat shapes can be joined,
+  cut and clipped (`shape.join`, `.cut`, `.clip`), so holes, notches and merged outlines come from one extruded
+  shape; everything else is built from separate parts.
 - **No text.** There are no letters in a drawing. The style that prints digits on walls uses a pattern, and
   the example terminal draws its "text" as small pills.
 - **One WebGL context per figure.** Browsers cap the live WebGL contexts on a page (about 16 in desktop
@@ -247,8 +248,8 @@ What has not been tested is listed under the limits below.
 - **The line where two parts meet is found on screen**, not modelled. It is thinner than a real edge and can
   break up in a very small picture. Parts that almost touch speckle: overlap them clearly or leave a gap.
 - **Marks on curved surfaces are done by hand.** Nothing projects a drawing onto a curved body; a line round
-  a turned shape goes into its profile, and no 2D union or difference of shapes exists yet.
-- **The pointer hits painted faces.** A hero must be a solid; there is no invisible click area.
+  a turned shape goes into its profile.
+- **The pointer hits faces.** A hero must be a solid, or have an invisible solid as its target (`.hit(id)`).
 - **The verifier needs a local browser.** It cannot run where no Chromium-family browser can start.
 - **Without a GPU everything works, slowly.** Where the browser draws in software (servers, containers, CI)
   the full verifier takes 20 to 50 seconds a figure on a fast machine instead of 5 to 12, and one to three

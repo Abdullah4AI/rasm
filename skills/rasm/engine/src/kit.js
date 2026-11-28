@@ -52,6 +52,7 @@ export class Part {
     this.heroId = null; this.accented = false;
     this.heroOwn = false;          // hero() was called on this very part (it is in fig.heroes)
     this.heroCarried = false;      // the hero id and the accent come from a hero group this part is in
+    this.hitOnly = false;          // hit(): an invisible pointer target of a hero
     this.accentOwn = undefined;    // what .accent() said, if it was called: it outlives joining and leaving a hero group
     this.fillMode = opts.stroke ? 'none' : 'auto';
     this.toneForce = opts.tone === undefined || opts.tone === null ? null : toneName(opts.tone, 'the tone option');
@@ -241,9 +242,28 @@ export class Part {
     return this;
   }
 
+  /**
+   * Make this solid an invisible pointer target of the hero `id`. It is not drawn, hides nothing and does not count
+   * for the frame; the pointer hits it as it hits the hero. For a target larger than the part that is drawn (a
+   * small key), for the gaps of an open shape (between the spokes of a wheel), or to make a whole object answer:
+   *   k.box(4.6, 1.2, 2.6).at(0, 0, 0).hit('bike');
+   * A hero id that only hit areas carry is a hero that nothing shows in the accent colour.
+   */
+  hit(id) {
+    this.made('hit');
+    if (typeof id !== 'string' || !NAME.test(id)) throw new Error(`rasm: hit() takes the id of the hero it stands for, such as "lid" or "key-2" (it starts with a letter, then letters, digits and dashes); got ${say(id)}.`);
+    if (this.kind !== 'solid') throw new Error(`rasm: ${this.label()} cannot be a hit area: .hit() is for a solid (a box, a cylinder or a prism placed round what should answer), and this is a ${this.kind}.`);
+    if (this.heroOwn) throw new Error(`rasm: ${this.label()} is already the hero "${this.heroId}". A hit area is a separate, invisible solid: make one and give it .hit("${this.heroId}").`);
+    this.hitOnly = true; this.heroId = id; this.heroCarried = false; this.accented = false; this.accentOwn = false; this.occlude = false;
+    this.introOpt = { type: 'none' };
+    if (!this.fig.heroes.has(id)) this.fig.heroes.set(id, []);
+    if (!this.fig.heroes.get(id).includes(this)) this.fig.heroes.get(id).push(this);
+    return this;
+  }
+
   /** Take the hero id and the accent look of the hero group this part is in (or give them back: id null). */
   carryHero(id) {
-    if (this.heroOwn) return;                        // a hero of its own, with everything in it, stays what it is
+    if (this.heroOwn || this.hitOnly) return;        // a hero of its own, with everything in it, stays what it is; so does a hit area
     if (!id && !this.heroCarried) return;
     this.heroId = id; this.heroCarried = !!id;
     this.accented = this.accentOwn ?? !!id;
@@ -431,7 +451,8 @@ export class Part {
     p.patternOpt = this.patternOpt; p.occlude = this.occlude; p.accented = this.accented; p.accentOwn = this.accentOwn; p.fadeRadius = this.fadeRadius;
     p.introOpt = this.introOpt ? { ...this.introOpt } : null; p.hidden = this.hidden;
     // the copy of a hero joins its family (a copy that sits in the same hero group already carries the id)
-    if (this.heroId && !p.heroCarried && p.fill && p.fillMode !== 'none') p.hero(this.heroId);
+    if (this.hitOnly) p.hit(this.heroId);
+    else if (this.heroId && !p.heroCarried && p.fill && p.fillMode !== 'none') p.hero(this.heroId);
     return p.sync();
   }
 
@@ -517,7 +538,7 @@ export class Part {
 
   /** Call fn(x, y, z) with every vertex of this part and its children, in world space. */
   eachPoint(fn, { skipGuides = false, without = null, own = false } = {}) {
-    if ((skipGuides && this.isGuide) || this === without) return;
+    if ((skipGuides && (this.isGuide || this.hitOnly)) || this === without) return;   // what is not drawn does not shape the frame
     if (this.localPoints) {
       const m = this.body.matrixWorld;
       const P = this.localPoints;

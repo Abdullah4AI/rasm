@@ -25,7 +25,7 @@
 //             (seconds since the last click), f.parts, f.refs, f.intro, f.reduced, f.demo, f.duration,
 //             f.ramp(t, t0, t1, ease), f.pulse(...), f.clamp, f.lerp, f.ease
 //   demo      a scripted cursor that drives the same handlers as a real one (and is what video export records):
-//             [{ at: 2.0, hover: 'lid' }, { at: 2.6, click: 'lid' }, { at: 3.4, hold: 'lid', dur: 1 },
+//             [{ at: 2.0, hover: 'lid' }, { at: 2.6, click: 'lid', aim: 'knob' }, { at: 3.4, hold: 'lid', dur: 1 },
 //              { at: 5, move: [0.2, 0.8] }, { at: 5.4, turn: [-25, 6], dur: 0.9 }, { at: 8, leave: true }]
 //   cursor    'hand' | 'arrow' | false        the drawn cursor of the demo
 //

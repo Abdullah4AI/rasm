@@ -591,9 +591,9 @@ export class Figure {
         }
       } else { u.uPattern.value = 0; p.patternSpec = null; }
 
-      p.fill.layers.set(p.occlude ? LAYER.fill : LAYER.soft);
+      p.fill.layers.set(p.hitOnly ? LAYER.hit : p.occlude ? LAYER.fill : LAYER.soft);
       p.fading = false;                        // layers start again from here; frame() moves a fading part (updateOcclusion)
-      if (glow && (look.hero.glow.strength > 0 || look.dots)) { p.fill.layers.enable(LAYER.glow); this.hasGlow = true; }
+      if (glow && !p.hitOnly && (look.hero.glow.strength > 0 || look.dots)) { p.fill.layers.enable(LAYER.glow); this.hasGlow = true; }
     }
   }
 
@@ -627,7 +627,9 @@ export class Figure {
     this.loopOut = 0;
     if (this.reduced) this.demoOn = false;   // a visitor who asked for less motion gets no self-playing demo
     if (!this.demoOn || !this.def.demo) return;
-    const plan = compileDemo(this.def.demo, { heroes: [...this.heroes.keys()], duration: this.duration });
+    // the hero a named part answers as: its own id, or that of the hero group it is in
+    const heroOf = (name) => { const p = this.named.get(name); if (!p) return undefined; for (let q = p; q; q = q.parent) if (q.heroId) return q.heroId; return null; };
+    const plan = compileDemo(this.def.demo, { heroes: [...this.heroes.keys()], duration: this.duration, heroOf });
     // the ending of a loop: the intro runs backwards and every state goes home, so the last frame equals the first
     const io = this.def.intro && typeof this.def.intro === 'object' ? this.def.intro : {};
     let out = !this.loopOn || io.out === false || io.out === 0 ? 0 : io.out ?? clamp(this.introEnd * 0.45, 0.45, 0.9);
@@ -845,8 +847,8 @@ export class Figure {
           }
         }
         if (draw < 0.9999 && mode === 2 && !shared) this.wipeRange(p, right);
-        p.lines.visible = alpha > 0.002;
-        p.echo.visible = alpha > 0.002 && !!p.echo.userData.on;
+        p.lines.visible = alpha > 0.002 && !p.hitOnly;         // a hit area has no lines to show
+        p.echo.visible = alpha > 0.002 && !!p.echo.userData.on && !p.hitOnly;
       }
       if (p.fill) {
         const colour = clamp(fill * wiped);
@@ -1036,23 +1038,26 @@ export class Figure {
     if (i < 0 || (stops[i].exit && t >= stops[i].arrive)) { if (layer.style.display !== 'none') layer.style.display = 'none'; return; }
     const W = this.pipe.cssW, H = this.pipe.cssH, ui = layer.rasm;
     const found = new Map();
-    const hero = (id) => {
-      if (!found.has(id)) {
-        let xy = this.locate(id);
+    const hero = (id, aim) => {
+      const key = aim ? `${id}\n${aim}` : id;
+      if (!found.has(key)) {
+        // the part the step aims at, when it can be reached there; otherwise the hero as a whole
+        let xy = (aim && this.locate(id, aim)) || this.locate(id);
         if (!xy) {   // covered or not drawn yet: aim at the middle of where it is
           let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-          for (const p of this.heroes.get(id) || []) { const q = this.screenBox(p); if (q) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[2]); y1 = Math.max(y1, q[3]); } }
+          const parts = (aim && this.named.get(aim) ? [this.named.get(aim)] : this.heroes.get(id)) || [];
+          for (const p of parts) { const q = this.screenBox(p); if (q) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[2]); y1 = Math.max(y1, q[3]); } }
           xy = x0 === Infinity ? [W / 2, H / 2] : [(x0 + x1) / 2, (y0 + y1) / 2];
         }
-        found.set(id, xy);
+        found.set(key, xy);
       }
-      return found.get(id);
+      return found.get(key);
     };
     const below = (x) => [clamp(x, W * 0.06, W * 0.96), H + 46];   // just outside the bottom edge
     const where = (j) => {   // where the target of stop j is at this moment
       const s = stops[j];
       if (s.exit) return below((j > 0 ? where(j - 1)[0] : W * 0.6) + W * 0.1);
-      let xy = s.id ? hero(s.id) : [s.xy[0] * W, s.xy[1] * H];
+      let xy = s.id ? hero(s.id, s.aim) : [s.xy[0] * W, s.xy[1] * H];
       for (const g of s.drags || []) {   // a drag that turns the camera: the same pixels a real drag of that angle covers
         const k = ramp(t, g.t0, g.t1, 'inOutQuad');
         xy = [xy[0] - (g.az / ORBIT.perPx[0]) * k, xy[1] + (g.el / ORBIT.perPx[1]) * k];
@@ -1099,6 +1104,7 @@ export class Figure {
     ray.layers.set(LAYER.fill);
     ray.layers.enable(LAYER.soft);
     ray.layers.enable(LAYER.fade);
+    ray.layers.enable(LAYER.hit);
     ray.setFromCamera(new Vector2((x / this.pipe.cssW) * 2 - 1, -((y / this.pipe.cssH) * 2 - 1)), this.camera);
     const meshes = [];
     for (const p of this.allParts) if (p.fill && p.fill.visible && p.effAlpha > 0.5 && visibleUp(p.node)) meshes.push(p.fill);
@@ -1113,24 +1119,31 @@ export class Figure {
    * A point (CSS px) where the hero `id` is really under the pointer, or null when it is fully covered.
    * The middle of the hero when that is visible, otherwise the visible point nearest to the middle.
    */
-  locate(id) {
-    const parts = this.heroes.get(id);
-    if (!parts) return null;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of parts) { const b = this.screenBox(p); if (!b) continue; x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); }
-    if (x0 === Infinity) return null;
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    if (this.pick(cx, cy) === id) return [cx, cy];
-    for (const n of [5, 9]) {
-      let best = null, bestD = Infinity;
-      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-        const x = x0 + ((i + 0.5) / n) * (x1 - x0), y = y0 + ((j + 0.5) / n) * (y1 - y0);
-        const d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-        if (d < bestD && this.pick(x, y) === id) { best = [x, y]; bestD = d; }
+  locate(id, only = null) {
+    const family = this.heroes.get(id);
+    if (!family) return null;
+    const within = (parts) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of parts) { const b = this.screenBox(p); if (!b) continue; x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); }
+      if (x0 === Infinity) return null;
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      if (this.pick(cx, cy) === id) return [cx, cy];
+      for (const n of [5, 9]) {
+        let best = null, bestD = Infinity;
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+          const x = x0 + ((i + 0.5) / n) * (x1 - x0), y = y0 + ((j + 0.5) / n) * (y1 - y0);
+          const d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+          if (d < bestD && this.pick(x, y) === id) { best = [x, y]; bestD = d; }
+        }
+        if (best) return best;
       }
-      if (best) return best;
-    }
-    return null;
+      return null;
+    };
+    // one named part of the hero, when a demo step aims at it
+    if (only) { const p = this.named.get(only); return p ? within([p]) : null; }
+    // the parts that are drawn first: a pointer should land on something. The invisible targets only if none can be reached
+    const drawn = family.filter((p) => !p.hitOnly);
+    return (drawn.length ? within(drawn) : null) || (drawn.length < family.length ? within(family) : null);
   }
 
   // ------------------------------------------------------------------ settings
@@ -1154,7 +1167,7 @@ export class Figure {
     const seenHero = new Map();
     // an unnamed part of a hero is reported under the hero's id (lid, then lid~2, lid~3 for the rest of the family)
     const heroName = (p) => { if (!p.heroId) return null; const n = (seenHero.get(p.heroId) || 0) + 1; seenHero.set(p.heroId, n); return n === 1 && !this.named.has(p.heroId) ? p.heroId : `${p.heroId}~${n}`; };
-    const parts = this.userParts.filter((p) => !p.isGuide && p.kind !== 'group').map((p, i) => ({
+    const parts = this.userParts.filter((p) => !p.isGuide && !p.hitOnly && p.kind !== 'group').map((p, i) => ({
       name: p.id || heroName(p) || `#${i}`, kind: p.kind, hero: p.heroId, accent: p.accented, visible: visibleUp(p.node), alpha: round(p.effAlpha ?? 1),
       triangles: p.stats.triangles || 0, segments: p.stats.segments || 0, open: p.stats.open || 0, nonManifold: p.stats.nonManifold || 0,
       degenerate: p.stats.degenerate || 0, box: (this.screenBox(p) || []).map(round),
@@ -1283,22 +1296,24 @@ function cursorKind(v) {
 }
 
 const STEP_ACTIONS = ['hover', 'click', 'hold', 'move', 'leave', 'turn'];
-const STEP_KEYS = ['at', ...STEP_ACTIONS, 'dur', 'stay', 'from'];
+const STEP_KEYS = ['at', ...STEP_ACTIONS, 'dur', 'stay', 'from', 'aim'];
 const TRAVEL = 0.6, EXIT = 0.55, TAP = 0.13;
 
 /**
  * Check a `demo` list and turn it into what a frame needs:
  *   events   [{ t, kind, id }]                 hover, leave, down, up, click: the same events a real pointer makes
  *   stops    [{ id | xy | exit, dep, arrive }] where the drawn cursor goes: it sets off at `dep` and is there at `arrive`
+ *            (with `aim`, the named part of the hero the cursor lands on instead of the middle of the hero)
  *   presses  [{ t0, t1, ring }]                when the cursor is pressed down
  *   turns    [{ t0, t1, stay, az, el }]        camera turns made by dragging
+ * `heroOf(name)`: the hero id a named part answers as, null when it answers as none, undefined when there is no such part.
  */
-export function compileDemo(list, { heroes, duration }) {
+export function compileDemo(list, { heroes, duration, heroOf = () => undefined }) {
   const say = (v) => JSON.stringify(v);
   const heroList = heroes.length ? heroes.map((h) => `"${h}"`).join(', ') : '(none: call .hero() on a part)';
   const steps = list.map((raw, i) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`rasm: demo step ${i + 1} must be an object like { at: 2, click: "lid" }, got ${say(raw)}.`);
-    for (const key of Object.keys(raw)) if (!STEP_KEYS.includes(key)) throw new Error(`rasm: demo step ${say(raw)} has an unknown key "${key}". A step is { at: seconds } plus one of ${STEP_ACTIONS.join(', ')}; hold and turn also take dur, turn takes stay and from.`);
+    for (const key of Object.keys(raw)) if (!STEP_KEYS.includes(key)) throw new Error(`rasm: demo step ${say(raw)} has an unknown key "${key}". A step is { at: seconds } plus one of ${STEP_ACTIONS.join(', ')}; hold and turn also take dur, turn takes stay and from, and a step on a hero takes aim (the name of the part to land on).`);
     if (typeof raw.at !== 'number' || !Number.isFinite(raw.at) || raw.at < 0) throw new Error(`rasm: every demo step needs a time in seconds, like { at: 2, click: "lid" }. Got ${say(raw)}.`);
     const acts = STEP_ACTIONS.filter((a) => raw[a] !== undefined);
     if (acts.length === 0) throw new Error(`rasm: demo step at ${raw.at}s does nothing. Add one of: ${STEP_ACTIONS.join(', ')}.`);
@@ -1318,6 +1333,15 @@ export function compileDemo(list, { heroes, duration }) {
     if (raw.dur !== undefined && act !== 'hold' && act !== 'turn') throw new Error(`rasm: demo step at ${at}s: dur only applies to hold and turn, not to ${act}.`);
     if (raw.dur !== undefined && !(typeof raw.dur === 'number' && raw.dur > 0 && Number.isFinite(raw.dur))) throw new Error(`rasm: demo step at ${at}s: dur must be a positive number of seconds, got ${say(raw.dur)}.`);
     if ((raw.stay !== undefined || raw.from !== undefined) && act !== 'turn') throw new Error(`rasm: demo step at ${at}s: stay and from only apply to turn, not to ${act}.`);
+    if (raw.aim !== undefined) {
+      // where on the hero the cursor lands: one of its named parts (a hero of several parts is aimed at its middle otherwise)
+      const target = typeof v === 'string' && act !== 'leave' ? v : null;
+      if (!target) throw new Error(`rasm: demo step at ${at}s: aim names a part of the hero the cursor goes to, so it only applies to hover, click, hold and move with a hero id, not to ${act}${act === 'move' ? ' to a point' : ''}.`);
+      if (typeof raw.aim !== 'string') throw new Error(`rasm: demo step at ${at}s: aim takes the name of a part of the hero "${target}", like aim: "pedal", got ${say(raw.aim)}.`);
+      const owner = heroOf(raw.aim);
+      if (owner === undefined) throw new Error(`rasm: demo step at ${at}s aims at "${raw.aim}", but no part has that name. Give the part a name with .name("${raw.aim}").`);
+      if (owner !== target) throw new Error(`rasm: demo step at ${at}s aims at "${raw.aim}", which ${owner ? `belongs to the hero "${owner}"` : 'is not part of a hero'}, not to "${target}". Aim at a part of the hero the step acts on.`);
+    }
     const dur = act === 'hold' ? raw.dur ?? 0.8 : act === 'turn' ? raw.dur ?? 0.9 : act === 'click' ? TAP : 0;
     if (at + dur > duration + 1e-9) throw new Error(`rasm: demo step at ${at}s${dur ? ` (it lasts ${round(dur)}s)` : ''} runs past the end of the loop (duration ${duration}s). Set duration to at least ${round(at + dur + 1, 1)} or move the step earlier.`);
     return { ...raw, act, dur, i };
@@ -1329,21 +1353,25 @@ export function compileDemo(list, { heroes, duration }) {
   // send the cursor somewhere so that it is there at `at`; returns when it sets off
   const go = (at, target) => {
     const last = stops[stops.length - 1];
-    if (inside && last && ((target.id && last.id === target.id) || (target.xy && last.xy && !last.drags && last.xy[0] === target.xy[0] && last.xy[1] === target.xy[1]))) return at;
+    if (inside && last && ((target.id && last.id === target.id && (last.aim || null) === (target.aim || null)) || (target.xy && last.xy && !last.drags && last.xy[0] === target.xy[0] && last.xy[1] === target.xy[1]))) return at;
     const dep = Math.max(busy, at - (inside ? TRAVEL : TRAVEL + 0.15), 0);
     stops.push({ ...target, dep, arrive: at });
     inside = true;
     return dep;
   };
-  const onto = (at, id) => { if (hover !== id) { leave(go(at, { id })); events.push({ t: at, kind: 'hover', id }); hover = id; } };
+  // onto a hero: a hover begins unless the cursor is on that hero already; with another aim it only moves across it
+  const onto = (at, id, aim) => {
+    const target = aim ? { id, aim } : { id };
+    if (hover !== id) { leave(go(at, target)); events.push({ t: at, kind: 'hover', id }); hover = id; } else go(at, target);
+  };
   for (const s of steps) {
     const at = s.at;
     if (at < busy - 1e-9) throw new Error(`rasm: demo step at ${at}s (${s.act}) starts before the step before it has finished (at ${round(busy)}s). Move it to ${round(busy, 2)}s or later.`);
-    if (s.act === 'hover') onto(at, s.hover);
-    else if (s.act === 'move') { if (typeof s.move === 'string') onto(at, s.move); else leave(go(at, { xy: s.move })); }
-    else if (s.act === 'click') { onto(at, s.click); events.push({ t: at, kind: 'click', id: s.click }); presses.push({ t0: at, t1: at + TAP, ring: true }); }
+    if (s.act === 'hover') onto(at, s.hover, s.aim);
+    else if (s.act === 'move') { if (typeof s.move === 'string') onto(at, s.move, s.aim); else leave(go(at, { xy: s.move })); }
+    else if (s.act === 'click') { onto(at, s.click, s.aim); events.push({ t: at, kind: 'click', id: s.click }); presses.push({ t0: at, t1: at + TAP, ring: true }); }
     else if (s.act === 'hold') {
-      onto(at, s.hold);
+      onto(at, s.hold, s.aim);
       events.push({ t: at, kind: 'down', id: s.hold }, { t: at + s.dur, kind: 'up', id: s.hold }, { t: at + s.dur, kind: 'click', id: s.hold, pressed: true });
       presses.push({ t0: at, t1: at + s.dur, ring: true });
     } else if (s.act === 'leave') {

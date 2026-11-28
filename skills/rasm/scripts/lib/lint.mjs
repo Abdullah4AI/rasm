@@ -234,10 +234,10 @@ export function unknownNames(code, text) {
       out.push({ index: w.index, what: name, kind: 'unread', hint: nearest(name, new Set([...readNames, ...keys])) });
     }
   }
-  // hero ids: every literal given to .name() or .hero(); give up if any of them is computed
+  // hero ids: every literal given to .name(), .hero() or .hit(); give up if any of them is computed
   const ids = new Set();
   let computed = false;
-  for (const c of text.matchAll(/\.\s*(name|hero)\s*\(\s*([^)]*)\)/g)) {
+  for (const c of text.matchAll(/\.\s*(name|hero|hit)\s*\(\s*([^)]*)\)/g)) {
     const arg = c[2].trim();
     if (arg === '') continue;                                    // .hero() takes the part's name
     const lits = [...arg.matchAll(/(['"`])([^'"`$\\]*)\1/g)].map((x) => x[2]);

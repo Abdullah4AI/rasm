@@ -169,6 +169,7 @@ is, in the same parent; move it from there. A copy of a hero is a hero with the 
 |---|---|
 | `.name('lid')` | unique name; appears in reports and as `f.parts.lid` |
 | `.hero(id = name)` | the part takes the accent look and answers the pointer. Parts sharing an id act as one hero. On a group, every part in it becomes the hero (added before or after the call). The pointer hits faces, so the hero must be a solid that has them: on a stroke or a ghost `.hero()` throws; to make lines or glass part of a hero, group them with a solid and make the group the hero |
+| `.hit(id)` | makes this solid an invisible pointer target of the hero `id`: not drawn, hides nothing, outside the frame's fit. For a whole object that should answer anywhere, or a part too thin to hit (interaction.md) |
 | `.accent()` | accent look without interaction (a status light, a caret). `.accent(false)` takes the look away again: `.hero('frame').accent(false)` answers the pointer and stays plain (keep the accent on at least one part) |
 | `.tone(t)` | force every line to one tone: `contour` `crease` `detail` `guide` `accent` `ink` |
 | `.dash(d = 6, gap)` | dashed lines, lengths in CSS px (the gap defaults to 0.8 of the dash); `.dash(0)` makes them solid again |
