@@ -24,7 +24,7 @@ wrong in plain words; `rasm verify` runs it for real.
 | `demo` | array | | scripted pointer steps: `hover`, `click`, `hold`, `move`, `turn`, `leave` (motion.md) |
 | `cursor` | `'hand'` `'arrow'` `false` | `'hand'` | the drawn cursor of the demo |
 | `hero` | `false` | | declares a still: no part answers the pointer (use `.accent()` for colour) |
-| `aspect` | string | `'4 / 3'` | the frame's shape when the host element has no height of its own |
+| `aspect` | string | `'4 / 3'` | the frame's shape, width / height (`'1 / 1'`, `'9 / 16'`): what the host element gets when it has no height of its own, and the shape `rasm verify`, `shot` and `sheet` use unless a `--size` is given |
 | `seed` | number | 1 | changes the random-looking detail of styles (digits, grain, pencil wobble) |
 
 The module may hold constants and helper functions above the default export (they run once, when it loads);

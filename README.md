@@ -174,7 +174,7 @@ the style, theme and accent switches: `node skills/rasm/scripts/rasm.mjs serve .
 | Command | What it does |
 | --- | --- |
 | `rasm new <dir>` | Start a figure from the template. `--engine ../rasm` shares one engine folder between figures. |
-| `rasm verify <dir>` | Run every stage. `--all examples` verifies every figure in a folder; `--quick` skips the interaction stage. |
+| `rasm verify <dir>` | Run every stage. `--all examples` verifies every figure in a folder; `--quick` skips the interaction stage; `--size 540x960` verifies in the frame it will be shown in (default: the figure's own `aspect`, or 900 x 675). |
 | `rasm shot <dir> -o out.png` | One still. `--t`, `--size`, `--dpr`, `--style`, `--theme`, `--accent`, `--transparent`; `--part lid` for a close look at one part; `--azimuth`, `--elevation`, `--zoom` for another point of view. |
 | `rasm sheet <dir> -o sheet.png` | Every style in light and dark on one picture. |
 | `rasm video <dir> -o out.mp4` | The scripted demo as mp4, webm, mov or gif, or as a PNG sequence with `--frames`. |

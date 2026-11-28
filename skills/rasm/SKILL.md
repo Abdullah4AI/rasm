@@ -186,7 +186,8 @@ The verifier measures; you judge. On every sheet ask:
   in an existing page use `mount()`, the `<rasm-figure>` element or an iframe (`references/embedding.md`).
 - **A picture**: `rasm shot <dir> -o out.png [--size 1600x1200 --dpr 2 --style bits --theme dark --transparent]`;
   every style on one sheet: `rasm sheet <dir> -o styles.png`.
-- **A video** of the scripted demo (needs ffmpeg): `rasm video <dir> -o out.mp4 --size 1080x1920`. `--size` is
+- **A video** of the scripted demo (needs ffmpeg): `rasm video <dir> -o out.mp4 --size 1080x1920`. Verify in the
+  same shape first (`rasm verify <dir> --size 540x960`): a wide frame has room that a tall one does not. `--size` is
   the output size in pixels (1080x1920 portrait, 1920x1080 landscape, 1080x1080 square); also `--fps`, `--loops`,
   `--hold`, `--format mp4|webm|mov|gif`, `--transparent`. The loop is seamless. Details in `references/export.md`.
 

@@ -221,7 +221,9 @@ export async function verify(target, opts = {}) {
   }
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const W = opts.width || 900, H = opts.height || 675;
+  // The frame the figure is looked at in. A size that was asked for wins; otherwise a figure that names its own shape
+  // (aspect: '9 / 16') is verified in that shape once it has loaded, and every other figure at 900 x 675.
+  let W = opts.width || 900, H = opts.height || 675;
   const log = opts.log || (() => {});
   const source = readFileSync(fig.file, 'utf8');
   const checks = [];
@@ -240,6 +242,7 @@ export async function verify(target, opts = {}) {
   const report = {
     figure: null, name: fig.name === 'figure.js' ? basename(fig.dir) : fig.name, file: fig.file, dir: out, verifier: VERIFIER_VERSION, engine: null, browser: null, when: new Date().toISOString(),
     result: 'fail', counts: {}, checks, partial, sheet: null, measures, limits: LIMITS, seconds: 0,
+    frame: { width: W, height: H, from: opts.width || opts.height ? 'the size asked for' : 'the default' },
   };
   const finish = () => {
     report.counts = { pass: 0, warn: 0, fail: 0, skip: 0 };
@@ -328,6 +331,24 @@ export async function verify(target, opts = {}) {
       add('load.integrity', 'load', 'fail', 'The figure replaced parts of the engine', `Changed: ${loaded.tampered.slice(0, 6).join(', ')}.\nThe verifier reads the figure through these, so nothing it measured could be trusted. The other checks were not run.`,
         'Remove the code that assigns to engine objects or their prototypes. A figure only calls the kit and the methods of its parts.');
       return finish();
+    }
+
+    if (!opts.width && !opts.height) {
+      const own = await s.fig('f.def.aspect === undefined ? null : String(f.def.aspect)').catch(() => null);
+      const m = own && /^\s*(\d+(?:\.\d+)?)\s*(?:\/\s*(\d+(?:\.\d+)?)\s*)?$/.exec(own);
+      const ratio = m ? +m[1] / (m[2] ? +m[2] : 1) : 0;
+      if (ratio > 0.2 && ratio < 5 && Math.abs(ratio - W / H) > 0.02) {
+        // about as many pixels as the default frame, in the figure's own shape
+        const w = Math.round(Math.sqrt(W * H * ratio));
+        W = w; H = Math.round(w / ratio);
+        report.frame = { width: W, height: H, from: `the figure's aspect ${own.trim()}` };
+        await s.page.setViewport(W, H, 1);
+        const again = await load({ t: 0 });
+        if (again.hung || !again.ok) {
+          add('load.ready', 'load', 'fail', `The figure loads at 900 x 675 but not in its own frame of ${W} x ${H}`, again.error || 'It did not finish loading.', 'Something in build(k) or update(f) depends on the size of the frame. A figure is the same at every size: use scene units only.');
+          return finish();
+        }
+      }
     }
 
     let info = await s.inspect();
@@ -857,7 +878,9 @@ export async function verify(target, opts = {}) {
           const png = await s.shot();
           writeFileSync(join(out, 'phone.png'), png);
           const img = decodePng(png);
-          const pad = blank(W, H, [70, 70, 74]); blit(pad, img, Math.round((W - img.width) / 2), Math.round((H - img.height) / 2));
+          // shown on the sheet in a cell of the usual size (made smaller first where that cell is smaller than a phone)
+          const over = Math.max(img.width / W, img.height / H, 1), small = over > 1 ? shrink(img, over) : img;
+          const pad = blank(W, H, [70, 70, 74]); blit(pad, small, Math.round((W - small.width) / 2), Math.round((H - small.height) / 2));
           frames.push({ name: 'phone', label: 'phone 390x520', img: pad });
           const mm = note('phone', img, inf);
           const scroll = await s.page.eval('document.documentElement.scrollWidth > document.documentElement.clientWidth');
@@ -918,6 +941,7 @@ export function formatReport(report, { cwd = process.cwd() } = {}) {
   const lines = [];
   // a figure that did not load has no id to show: its folder says which one it is
   lines.push(`rasm verify  ${report.figure || `${report.name ? report.name + ' ' : ''}(did not load)`}   ${report.result.toUpperCase()}   ${report.counts.pass} ok, ${report.counts.warn} warnings, ${report.counts.fail} failures${report.counts.skip ? `, ${report.counts.skip} skipped` : ''}   ${report.seconds}s`);
+  if (report.frame && report.frame.from !== 'the default') lines.push(`Frame: ${report.frame.width} x ${report.frame.height} px (${report.frame.from})`);
   // One section per stage, in the order the stages run. (Some checks of the load stage are only known at the end
   // of the run, after every reload; they belong with the others, not in a second section at the bottom.)
   const order = ['lint', 'load', 'structure', 'frames', 'demo', 'audit', 'looks', 'interaction'];

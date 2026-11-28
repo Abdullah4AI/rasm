@@ -143,7 +143,7 @@ node skills/rasm/scripts/rasm.mjs video my-figure -o my-figure/demo.mp4 --size 1
 | الأمر | ماذا يفعل |
 | --- | --- |
 | `rasm new <dir>` | يبدأ شكلًا من القالب |
-| `rasm verify <dir>` | يشغّل كل المراحل. الخيار `--all examples` يدقّق كل الأشكال في مجلد، و`--quick` يتخطى مرحلة التفاعل |
+| `rasm verify <dir>` | يشغّل كل المراحل. الخيار `--all examples` يدقّق كل الأشكال في مجلد، و`--quick` يتخطى مرحلة التفاعل، و`--size 540x960` يدقّق في الإطار الذي سيُعرض فيه الشكل (الافتراضي: شكل الإطار المذكور في الشكل نفسه، أو 900×675) |
 | `rasm shot <dir> -o out.png` | صورة ثابتة واحدة، ومعها `--transparent` لخلفية شفافة، و`--part lid` لتكبير جزء واحد، و`--azimuth` و`--elevation` و`--zoom` لزاوية نظر أخرى |
 | `rasm sheet <dir> -o sheet.png` | كل الأنماط في صورة واحدة |
 | `rasm video <dir> -o out.mp4` | العرض المكتوب فيديو بصيغة mp4 أو webm أو mov أو gif، أو سلسلة صور PNG |

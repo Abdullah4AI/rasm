@@ -48,12 +48,14 @@ const COMMANDS = {
 The new figure passes \`rasm verify\` as it is. Edit figure.js, then verify again.`,
   },
   verify: {
-    usage: 'rasm verify [<dir> ...] [--all <folder>] [--quick] [--styles a,b] [--json] [--verbose] [-o <folder>]',
+    usage: 'rasm verify [<dir> ...] [--all <folder>] [--quick] [--size 1080x1920] [--styles a,b] [--json] [--verbose] [-o <folder>]',
     about: 'run every check on a figure and write the frames it looked at',
     max: Infinity,
-    opts: { all: 'value', quick: 'flag', styles: 'value', json: 'flag', verbose: 'flag', out: 'value' },
+    opts: { all: 'value', quick: 'flag', size: 'value', styles: 'value', json: 'flag', verbose: 'flag', out: 'value' },
     help: `  --all <folder>      verify every sub-folder of <folder> that holds a figure.js (for example: --all examples)
   --quick             skip the interaction stage (real mouse, keyboard, reduced motion, phone size)
+  --size <WxH>        the frame to verify in, in CSS pixels. Default: the figure's own \`aspect\` at about the same
+                      number of pixels, or 900x675. Use the shape it will be shown in: --size 540x960 for a 9:16 video.
   --styles a,b        check only these styles in the looks stage (default: all)
   --json              print the full report as JSON instead of text
   --verbose           say which stage is running, on stderr
@@ -69,7 +71,7 @@ Exit code 0 when every figure passes, 1 when a check fails, 2 when the tool itse
     opts: { out: 'value', t: 'value', size: 'value', dpr: 'value', transparent: 'flag', part: 'value', azimuth: 'value', elevation: 'value', zoom: 'value', ...LOOK },
     help: `  -o <file.png>       where to write the image (required)
   --t <seconds>       the moment to show (default: the rest pose, 1.5 s after the intro lands)
-  --size <WxH>        the layout size in CSS pixels (default 1200x900)
+  --size <WxH>        the layout size in CSS pixels (default 1200x900, or the figure's own \`aspect\` at about as many pixels)
   --dpr <n>           device pixels per CSS pixel, 1 to 4 (default 2; 4 with --part). The image is size x dpr pixels.
   --part <name>       a close look: only the named part and a little around it, enlarged
   --azimuth <deg>     look from another side without editing the figure (-90 front, 0 right side, default -45)
@@ -89,7 +91,8 @@ exit code is 1. The picture is still written, so you can see where the parts wer
   --styles a,b | all  which styles (default: all ${STYLES.length})
   --themes a,b        light, dark or both (default: light,dark). Each theme starts a new row.
   --t <seconds>       the moment to show (default: the rest pose)
-  --size <WxH>        the size of one cell in pixels (default 600x450). Cells are drawn at 2x and reduced.
+  --size <WxH>        the size of one cell in pixels (default 600x450, or the figure's own \`aspect\` at about as many
+                      pixels). Cells are drawn at 2x and reduced.
   --cols <n>          cells per row (default: 3 for nine styles, one row per theme for five or fewer)
   --accent, --stage 0, --demo   as in \`rasm shot\`
 
@@ -315,9 +318,11 @@ async function cmdVerify({ pos, opt }) {
   if (opt.out !== undefined && targets.length > 1) throw new ToolError('verify -o works with one figure at a time. Leave it out and each report goes to <dir>/.rasm/verify.');
   const styles = opt.styles === undefined || opt.styles === 'all' ? undefined : csv(opt.styles).map(styleName);
   const out = opt.out === undefined ? undefined : verifyOut(opt.out);
+  const frame = opt.size === undefined ? [undefined, undefined] : size(opt.size, 'size', '540x960');
+  if (frame[0] !== undefined && (Math.min(...frame) < 240 || Math.max(...frame) > 2400)) throw new ToolError(`--size ${opt.size} is outside what verify looks at: each side from 240 to 2400 CSS pixels. For a 1080 x 1920 video verify at --size 540x960: the same shape, and the size the video is laid out at.`);
   const reports = [];
   for (const target of targets) {
-    const report = await V.verify(target, { out, quick: !!opt.quick, styles, log: opt.verbose ? (s) => note(`  .. ${s}`) : undefined });
+    const report = await V.verify(target, { out, quick: !!opt.quick, styles, width: frame[0], height: frame[1], log: opt.verbose ? (s) => note(`  .. ${s}`) : undefined });
     reports.push(report);
     if (!opt.json) say(V.formatReport(report) + (targets.length > 1 ? '\n' : ''));
   }
@@ -332,12 +337,26 @@ async function cmdVerify({ pos, opt }) {
 
 // ---------------------------------------------------------------------------------------------- shot, sheet
 
+/**
+ * The frame for a picture when no --size was given: a figure that names its own shape (aspect: '9 / 16') is shown in
+ * that shape, with about as many pixels as the default w x h. Returns the size to use; the session is resized to it.
+ */
+async function ownFrame(s, w, h, dpr) {
+  const own = await s.fig('f.def.aspect === undefined ? null : String(f.def.aspect)').catch(() => null);
+  const m = own && /^\s*(\d+(?:\.\d+)?)\s*(?:\/\s*(\d+(?:\.\d+)?)\s*)?$/.exec(own);
+  const ratio = m ? +m[1] / (m[2] ? +m[2] : 1) : 0;
+  if (!(ratio > 0.2 && ratio < 5) || Math.abs(ratio - w / h) <= 0.02) return [w, h, false];
+  const nw = Math.round(Math.sqrt(w * h * ratio)), nh = Math.round(nw / ratio);
+  await s.page.setViewport(nw, nh, dpr);
+  return [nw, nh, true];
+}
+
 /** The moment a still shows when --t is not given: the rest pose, a little after the intro has landed. */
 async function seekRest(s) { const info = await s.inspect(); await s.seek(info.introEnd + 1.5); }
 
 async function cmdShot({ pos, opt }) {
   const out = pngOut(opt, 'shot');
-  const [w, h] = opt.size === undefined ? [1200, 900] : size(opt.size, 'size', '1200x900');
+  let [w, h] = opt.size === undefined ? [1200, 900] : size(opt.size, 'size', '1200x900');
   const dpr = opt.dpr === undefined ? (opt.part ? 4 : 2) : number(opt.dpr, 'dpr', { min: 1, max: 4, eg: 2 });
   const t = opt.t === undefined ? undefined : number(opt.t, 't', { min: 0, eg: 3 });
   const view = {
@@ -348,7 +367,11 @@ async function cmdShot({ pos, opt }) {
   const params = { ...lookParams(opt), transparent: opt.transparent ? 1 : undefined, dpr, t: t ?? 0 };
   const s = await openSession(pos[0] || '.', { width: w, height: h, dpr });
   try {
-    const r = await loadOrFail(s, params);
+    let r = await loadOrFail(s, params);
+    if (opt.size === undefined) {
+      const [nw, nh, changed] = await ownFrame(s, w, h, dpr);
+      if (changed) { w = nw; h = nh; r = await loadOrFail(s, params); }
+    }
     // another point of view, for this picture only: the figure's own camera is not changed
     if (view.az !== null || view.el !== null || view.zoom !== null) {
       await s.fig(`(() => { if (${view.az} !== null) f.baseAz = ${view.az}; if (${view.el} !== null) f.baseEl = ${view.el}; if (${view.zoom} !== null) f.baseZoom = ${view.zoom}; f.fitTarget = null; f.seek(f.t); return true; })()`);
@@ -412,10 +435,16 @@ async function cmdSheet({ pos, opt }) {
   const s = await openSession(pos[0] || '.', { width: cw, height: ch, dpr: 2 });
   let groups = [];
   try {
+    let shaped = opt.size !== undefined || opt.cell !== undefined;
     for (const theme of themes) {
       const group = [];
       for (const style of styles) {
         await loadOrFail(s, { ...look, style, theme, dpr: 2, t: t ?? 0 }, ` in ${style}/${theme}`);
+        if (!shaped) {   // the first frame tells the figure's own shape; every cell takes it
+          shaped = true;
+          const [nw, nh, changed] = await ownFrame(s, cw, ch, 2);
+          if (changed) { cw = nw; ch = nh; await loadOrFail(s, { ...look, style, theme, dpr: 2, t: t ?? 0 }, ` in ${style}/${theme}`); }
+        }
         if (t === undefined) await seekRest(s);
         const failed = await drawn(s);
         if (failed) throw new FigureError(`${failed}\nNo sheet was written: every frame of it would be wrong.\n${AFTER_ERROR(s)}`);

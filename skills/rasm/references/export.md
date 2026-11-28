@@ -22,7 +22,7 @@ rasm shot <dir> -o out/terminal.png
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `--size WxH` | The layout size in CSS pixels | `1200x900` |
+| `--size WxH` | The layout size in CSS pixels | `1200x900`, or the figure's own `aspect` at about as many pixels |
 | `--dpr n` | Device pixels per CSS pixel, 1 to 4. The image is size x dpr pixels | `2` |
 | `--t seconds` | The moment to show | the rest pose (1.5 s after the intro lands) |
 | `--part name` | A close look: only the named part and a little around it, enlarged (dpr 4 unless you give one) | the whole frame |
@@ -90,6 +90,10 @@ and which formats it can write.
 The figure is fitted to the frame and centred. A wide object in a tall frame is fitted to the width, so it
 sits in the middle with empty plate above and below; that space is where captions go. If the object should
 be larger in a tall frame, change the figure (its camera or its proportions), not the export.
+
+Before a video in another shape than the figure was made in, verify it in that shape:
+`rasm verify <dir> --size 540x960` for a 1080 x 1920 video (the layout size of that video). Whatever moved
+into the empty sides of a wide frame has no room in a tall one, and only that run will say so.
 
 ### Line weight: `--scale`
 

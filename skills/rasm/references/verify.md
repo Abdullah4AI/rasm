@@ -7,7 +7,13 @@ it saw. It is the only way to know a figure works: an agent cannot see a canvas,
 rasm verify <dir>            # every check, about 10 seconds
 rasm verify <dir> --quick    # skip the real-mouse stage while you iterate on shape
 rasm verify --all <folder>   # every figure under a folder
+rasm verify <dir> --size 540x960   # in the frame it will be shown in (here: a 9:16 video)
 ```
+
+**The frame matters.** A figure is verified at 900 x 675 unless it names its own shape (`aspect: '1 / 1'`), which
+is then used, or you pass `--size`. A part that has room beside a tall object in a wide frame can leave a tall
+one, so verify in the shape the figure will be shown in: for a 1080 x 1920 video that is `--size 540x960` (the
+size the video is laid out at). The report says which frame it used when it is not the default.
 
 `rasm` stands for `node "<this skill folder>/scripts/rasm.mjs"`; SKILL.md shows how to make it a command in bash and zsh.
 
