@@ -9,7 +9,7 @@ import { mulberry32, starPolygon, assertClosed } from './helpers.mjs';
 
 const prism = (shape) => S3.extrude(shape, 0.3);
 
-test('a hole that touches the outline is refused with a hint to put the notch in the outline', () => {
+test('a hole that touches the outline is refused with a hint to cut a notch instead', () => {
   const cases = {
     'square hole sharing an edge': S2.rect(4, 2).hole(S2.rect(1, 1), 1.5, 0),
     'round hole as wide as the plate': S2.rect(4, 2).hole(S2.circle(1, 48)),
@@ -18,7 +18,7 @@ test('a hole that touches the outline is refused with a hint to put the notch in
     'hole exactly the outline': S2.rect(4, 2).hole(S2.rect(4, 2)),
   };
   for (const [name, s] of Object.entries(cases)) {
-    assert.throws(() => prism(s), /rasm: .*a hole touches the outline .*near \[.*notch in the outline/, name);
+    assert.throws(() => prism(s), /rasm: .*a hole touches the outline .*near \[.*use plate\.cut\(shape, x, y\)/, name);
   }
 });
 

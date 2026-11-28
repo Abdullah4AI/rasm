@@ -172,7 +172,9 @@ test('the pitfalls in shapes.md describe what really happens', () => {
   assert.throws(() => k.prism(k.shape([[0, 0], [2, 2], [2, 0], [0, 1.5]]), 1), /crosses itself near \[/);
   assert.throws(() => k.prism(k.rect(2, 2).hole(k.circle(0.5), 1, 0), 1), /a hole crosses the outline/);
   assert.throws(() => k.prism(k.rect(4, 2).hole(k.circle(0.5), 0.2, 0).hole(k.circle(0.5), -0.2, 0), 1), /two holes of its shape overlap/);
-  assert.throws(() => k.prism(k.rect(4, 2).hole(k.rect(1, 1), 1.5, 0), 1), /a hole touches the outline .*notch in the outline itself \(k\.poly\)/);
+  assert.throws(() => k.prism(k.rect(4, 2).hole(k.rect(1, 1), 1.5, 0), 1), /a hole touches the outline .*use plate\.cut\(shape, x, y\) instead of hole\(\)/);
+  // ... and the notch that message points to
+  assert.equal(k.prism(k.rect(4, 2).cut(k.rect(1, 1), 1.5, 0), 1).stats.open, 0);
   assert.throws(() => k.prism(k.rect(4, 2).hole(k.circle(0.5)).hole(k.circle(0.5)), 1), /two holes of its shape touch .*same hole is there twice/);
   // a polyhedron with a corner in the middle of an edge that only one face lists has a crack
   const cube = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1], [0.5, 0, 0]];

@@ -47,7 +47,10 @@ A shape never changes; each method returns a new one:
 
 | Method | Does |
 | --- | --- |
-| `.hole(shape, x, y)` | cuts `shape` out, with its origin at (x, y) |
+| `.hole(shape, x, y)` | cuts `shape` out, with its origin at (x, y). For a hole that lies wholly inside |
+| `.cut(shape, x, y)` | cuts `shape` out wherever it lies: inside it is a hole, across the edge a notch or a bite, and where it reaches a hole the hole grows. The cutter is a shape without holes |
+| `.join(shape, x, y)` | adds `shape`: one outline round both (a circle on a bar is a keyhole, two bars an L). They must overlap or share an edge |
+| `.clip(shape, x, y)` | keeps only what lies inside `shape` (a circle clipped by a rectangle is a D) |
 | `.translate(x, y)` `.rotate(deg)` `.scale(sx, sy)` `.mirror()` `.center()` | moves it; `rotate` is counter-clockwise; `mirror` flips left to right |
 | `.round(r, seg)` | fillets every corner, of holes too |
 | `.offset(d)` | grows (`d > 0`) or shrinks the outline; holes go the other way. Refused where a neck, wall or gap is narrower than `2 * d` |
@@ -58,6 +61,10 @@ const plate = k.rect(4, 2).hole(k.circle(0.4), -1, 0).hole(k.rect(1, 0.5).rotate
 k.prism(plate, 0.2);
 k.prism(k.star(5, 1, 0.5).round(0.12), 0.3);
 k.prism(k.ngon(6, 1).offset(0.2).hole(k.ngon(6, 1)), 0.4);
+k.prism(k.rect(4, 2).cut(k.rect(1, 1), 0, 0.5).cut(k.circle(0.8), 2, -1), 0.3);    // a notch in the top edge, a bite out of a corner
+k.prism(k.circle(1).join(k.rect(0.8, 2), 0, -1.4), 0.2);                           // a keyhole
+k.prism(k.rect(3, 1).join(k.rect(1, 3), -1, 1), 0.5);                              // an L from two bars
+k.prism(k.ring(2, 1.2).clip(k.rect(4, 2), 0, 1), 0.3);                             // half a ring: an arch
 ```
 
 ## Solids
@@ -225,7 +232,8 @@ k.strokes([[[0, 0, 0], [1, 0, 0]], { points: [[0, 0.2, 0], [1, 0.2, 0], [1, 0.6,
 `tube`, `sweep`, `surface`, `polyhedron` and `hull`, with the same arguments as on the kit, except that they stand
 upright: `axis`, `crease` and the kit's other drawing options are refused (lay one down with `mapGeo`). Reshape them with
 `k.geo.mapGeo(geo, (x, y, z) => [x, y, z])`, join them with `k.geo.mergeGeos([a, b])`, and hand the result to
-`k.mesh` to draw it. Joining does not cut one solid out of another: there are no boolean operations.
+`k.mesh` to draw it. Joining does not cut one solid out of another: there are no boolean operations on solids. (Flat shapes have them:
+`.join`, `.cut` and `.clip` above, so a plate with a notch or a keyhole is one extruded shape.)
 
 ```js
 const body = k.geo.capsule(0.5, 2);
@@ -238,6 +246,9 @@ k.mesh(k.geo.mergeGeos([bent, k.geo.mapGeo(k.geo.sphere(0.3), (x, y, z) => [x + 
 | I want | Use |
 | --- | --- |
 | a hole through a plate | `k.prism(k.rect(4, 2).hole(k.circle(0.5), 1, 0), 0.3)` |
+| a notch, a slot open at the edge, a bitten corner | `k.prism(k.rect(4, 2).cut(k.rect(0.6, 1.2), 0, 0.6), 0.3)` |
+| an outline made of two (a keyhole, an L, a T, a tab on a disc) | `k.prism(k.circle(1).join(k.rect(0.8, 2), 0, -1.4), 0.3)` |
+| half a disc, an arch, a segment | `k.prism(k.circle(1).clip(k.rect(2, 1), 0, 0.5), 0.3)` |
 | a rounded top edge | `k.box(3, 2, 1, { round: 0.15 })` |
 | a flat bevel (chamfer) | `k.box(3, 2, 1, { round: 0.15, seg: 1 })` |
 | every edge rounded (a die, a phone, a pebble) | `k.rbox(1.2, 1.2, 1.2, 0.2)` |
@@ -335,7 +346,11 @@ row of pills of different lengths; a prompt is a small chevron).
   them all. Path data is filled, never stroked: an open path is closed for you.
 - **Outlines must not cross or touch themselves, and holes must lie inside the outline, apart from each other.**
   Touching counts: a hole flush with the edge, two holes that kiss, a corner resting on another edge, or the same
-  hole added twice is refused, and the error names the place. A notch or a slot open at the edge is not a hole: draw
-  it into the outline with `k.poly`.
+  hole added twice is refused, and the error names the place. A notch or a slot open at the edge is not a hole: use
+  `.cut(shape, x, y)`, which works wherever the cutter lies.
+- **`.join`, `.cut` and `.clip` give one clean piece or say why not.** Two shapes that are apart, a cut that would
+  split the shape in two or remove it, a cutter with holes of its own: each is an error in words. Edges that lie
+  flush are fine (a notch flush with the top of a plate, two bars sharing a side). Two outlines that touch at a
+  single point, or run along each other at a very flat angle, cannot be decided: move one of them a little.
 - **Curved things cost triangles.** A default sphere is about 2,200 triangles and a default torus 2,560. For small
   or repeated parts pass a lower `seg` (12 to 24). `verify` fails a figure above 400,000 triangles.

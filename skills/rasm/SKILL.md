@@ -114,7 +114,8 @@ Full list, defaults and a "how do I make X" table in `references/shapes.md`; the
 
 - **2D shapes** (centred on the origin): `k.rect(w, h)`, `k.rrect(w, h, r)`, `k.circle(r)`, `k.ellipse`, `k.pill`,
   `k.ngon`, `k.star`, `k.ring`, `k.sector`, `k.gear`, `k.poly(points, { round })`, `k.spline(points)`,
-  `k.path('M ... Z')` (SVG path data), and on any shape `.hole(other, x, y)`, `.round(r)`, `.offset(d)`.
+  `k.path('M ... Z')` (SVG path data), and on any shape `.hole(other, x, y)`, `.cut(other, x, y)` (a notch, a
+  bite, a slot open at the edge), `.join(other, x, y)` (two outlines made one), `.clip(other)`, `.round(r)`, `.offset(d)`.
 - **Solids** (stand on z = 0, centred in x and y): `k.box(w, d, h, { r, round })`, `k.rbox` (every edge rounded),
   `k.prism(shape, h, { round, taper })`, `k.cylinder`, `k.cone`, `k.pyramid`, `k.sphere`, `k.dome`, `k.capsule`,
   `k.torus`, `k.wedge`, `k.lathe(profile)` (anything turned: bottles, bowls, knobs), `k.loft(sections)` (a skin

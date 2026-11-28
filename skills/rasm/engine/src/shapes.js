@@ -4,6 +4,8 @@
 // Conventions: the outer loop runs counter-clockwise, holes clockwise. Shapes are centred on the origin unless
 // the maker says otherwise. Shape2 is immutable: every method returns a new shape.
 
+import { combine, insideLoop, MESH_WELD } from './boolean2d.js';
+
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
@@ -95,6 +97,29 @@ export class Shape2 {
     return new Shape2(this.outer, [...this.holes, h]);
   }
 
+  /**
+   * Add `shape` to this one, with its origin moved to (x, y): one outline round both. They must overlap or share an
+   * edge (a shape is one piece). A circle on a bar is a keyhole; two rectangles are an L.
+   */
+  join(shape, x = 0, y = 0) { return clean(joinShapes(this, placed(shape, x, y, 'join')), 'join'); }
+
+  /**
+   * Cut `shape` out of this one, with its origin moved to (x, y). Inside the outline it becomes a hole; across the
+   * edge it becomes a notch; where it meets a hole, the hole grows. The cutter is a shape without holes.
+   */
+  cut(shape, x = 0, y = 0) {
+    const b = placed(shape, x, y, 'cut');
+    if (b.holes.length) throw new Error('rasm: cut() needs a cutter without holes of its own. Cut with a plain outline (k.circle, k.rect, k.poly ...), more than once if need be.');
+    return clean(cutLoop(this, b.outer, 'cut'), 'cut');
+  }
+
+  /** Keep only the part of this shape that lies inside `shape` (moved to x, y): a circle clipped by a rectangle is a D. */
+  clip(shape, x = 0, y = 0) {
+    const b = placed(shape, x, y, 'clip');
+    if (b.holes.length) throw new Error('rasm: clip() needs a plain outline to clip with (k.circle, k.rect, k.poly ...), not a shape with holes.');
+    return clean(clipShape(this, b.outer), 'clip');
+  }
+
   map(fn) { return new Shape2(this.outer.map(fn), this.holes.map((h) => h.map(fn))); }
   translate(x = 0, y = 0) { finite(x, 'translate x'); finite(y, 'translate y'); return this.map(([px, py]) => [px + x, py + y]); }
   /** Turn counter-clockwise by `deg` degrees about the origin. */
@@ -142,6 +167,104 @@ export class Shape2 {
   get area() { return signedArea(this.outer) + this.holes.reduce((a, h) => a + signedArea(h), 0); }
   get perimeter() { return loopLength(this.outer); }
   get loops() { return [this.outer, ...this.holes]; }
+}
+
+// ---------------------------------------------------------------- join, cut, clip (the outline maths is in boolean2d.js)
+
+const placed = (shape, x, y, who) => {
+  if (!(shape instanceof Shape2)) throw new Error(`rasm: ${who}() needs a shape, for example plate.${who}(k.circle(0.5), 1, 0).`);
+  finite(x, `${who} x`); finite(y, `${who} y`);
+  return x || y ? shape.translate(x, y) : shape;
+};
+const undecided = (who) => new Error(`rasm: ${who}() cannot tell how the two outlines meet: somewhere they touch without crossing, in a way that stays ambiguous. Move or resize one of them a little so that they clearly overlap (or clearly do not).`);
+const both = (a, b, op, who) => { const r = combine(a, b, op); if (!r) throw undecided(who); return r; };
+
+/** The result must be an outline the solids can build. If it is not, the operands met in some way the method could not resolve. */
+function clean(shape, who) {
+  // "touching" is judged at the distance the mesher welds at: closer than that, two corners would become one
+  const b = shape.bounds();
+  const hit = findCrossing(shape.loops) || findTouch(shape.loops, Math.max(touchTol(shape.loops), MESH_WELD * Math.hypot(b.w, b.h)));
+  if (hit) throw new Error(`rasm: ${who}() did not give a clean outline near [${hit.at.map((v) => Math.round(v * 1000) / 1000).join(', ')}]: the two shapes touch there without really overlapping. Move or resize one of them a little.`);
+  return shape;
+}
+
+function joinShapes(A, B) {
+  const who = 'join';
+  const r = both(A.outer, B.outer, 'union', who);
+  let outer, holes = [];
+  if (r.none) {
+    if (r.bInA) outer = A.outer; else if (r.aInB) outer = B.outer;
+    else throw new Error('rasm: join() needs two shapes that overlap or share an edge. These are apart, and a shape is one piece: move one onto the other, or keep them as two parts.');
+  } else {
+    if (r.outer.length !== 1) throw undecided(who);
+    outer = r.outer[0]; holes = r.holes;                    // gaps closed in between the two outlines
+  }
+  // a hole of one shape stays a hole where the other shape has no material: outside its outline, or inside one of its holes
+  const left = (own, other) => {
+    for (const h of own) {
+      const q = both(h, other.outer, 'diff', who);
+      if (q.none) {
+        if (q.bInA) throw new Error('rasm: join(): one shape lies inside a hole of the other, so they do not touch. A shape is one piece: keep them as two parts.');
+        if (!q.aInB) holes.push(h);                         // apart from the other outline: untouched
+      } else holes.push(...q.outer);
+    }
+  };
+  left(A.holes, B); left(B.holes, A);
+  for (const ha of A.holes) for (const hb of B.holes) {
+    const q = both(ha, hb, 'inter', who);
+    if (q.none) { if (q.aInB) holes.push(ha); else if (q.bInA) holes.push(hb); } else holes.push(...q.outer);
+  }
+  return new Shape2(outer, holes);
+}
+
+/** `shape` minus the area inside the plain outline `cutter`. `soft`: a cutter that does not reach the shape changes nothing instead of being an error. */
+function cutLoop(shape, cutter, who, soft = false) {
+  // the cutter swallows every hole it reaches: together they are one opening
+  const holes = shape.holes.slice();
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < holes.length; i++) {
+      const r = both(cutter, holes[i], 'union', who);
+      if (r.none) {
+        if (r.aInB) { if (soft) return shape; throw new Error(`rasm: ${who}(): the cutter lies inside a hole of the shape, where there is nothing to cut.`); }
+        if (!r.bInA) continue;                              // apart: this hole stays as it is
+      } else {
+        if (r.outer.length !== 1) throw undecided(who);
+        if (r.holes.length) throw new Error(`rasm: ${who}() would leave a loose piece of the shape between the cutter and one of its holes. Make the cutter larger, or cut the piece away with a second cut.`);
+        cutter = r.outer[0];
+      }
+      holes.splice(i, 1); i--; again = true;                // inside the cutter, or merged into it
+    }
+  }
+  const r = both(shape.outer, cutter, 'diff', who);
+  if (r.none) {
+    if (r.bInA) return new Shape2(shape.outer, [...holes, cutter]);
+    if (r.aInB) throw new Error(`rasm: ${who}() would remove the whole shape: the cutter covers it.`);
+    if (soft) return shape;
+    throw new Error(`rasm: ${who}(): the cutter does not reach the shape, so nothing would change. Check the x and y passed to ${who}().`);
+  }
+  if (!r.outer.length) throw new Error(`rasm: ${who}() would remove the whole shape: the cutter covers it.`);
+  if (r.outer.length > 1) throw new Error(`rasm: ${who}() would split the shape into ${r.outer.length} pieces, and a shape is one piece. Make the pieces separate shapes, or make the cut shorter.`);
+  return new Shape2(r.outer[0], holes.filter((h) => insideLoop(h[0], r.outer[0])));
+}
+
+function clipShape(A, loop) {
+  const who = 'clip';
+  const r = both(A.outer, loop, 'inter', who);
+  let outer;
+  if (r.none) {
+    if (r.aInB) return A;                                   // wholly inside the clip: nothing to remove
+    if (!r.bInA) throw new Error('rasm: clip(): the two shapes do not overlap, so nothing would be left. Check the x and y passed to clip().');
+    outer = loop;
+  } else {
+    if (!r.outer.length) throw new Error('rasm: clip(): the two shapes do not overlap, so nothing would be left.');
+    if (r.outer.length > 1) throw new Error(`rasm: clip() would leave ${r.outer.length} separate pieces, and a shape is one piece. Clip with a smaller outline, or make the pieces separate shapes.`);
+    outer = r.outer[0];
+  }
+  // the holes of the shape, as far as they reach into what is left
+  let out = new Shape2(outer);
+  for (const h of A.holes) out = cutLoop(out, h.slice().reverse(), who, true);
+  return out;
 }
 
 export function loopLength(pts) {
@@ -457,7 +580,7 @@ export function checkShape(shape, who = 'this solid') {
   if (touch) {
     const { loopA, loopB } = touch;
     if (loopA === 0 && loopB === 0) throw new Error(`rasm: ${who} cannot be built because the outline of its shape touches itself near ${at(touch.at)}: a corner lies on another edge, or the outline runs back along itself. Move that corner clear of the edge, or build the two sides as separate shapes.`);
-    if (loopA === 0 || loopB === 0) throw new Error(`rasm: ${who} cannot be built because a hole touches the outline of its shape near ${at(touch.at)}. A hole needs material all round it: move it inside, or, to cut a notch out of the edge, put the notch in the outline itself (k.poly).`);
+    if (loopA === 0 || loopB === 0) throw new Error(`rasm: ${who} cannot be built because a hole touches the outline of its shape near ${at(touch.at)}. A hole needs material all round it: move it inside, or, to cut a notch out of the edge, use plate.cut(shape, x, y) instead of hole().`);
     if (loopA === loopB) throw new Error(`rasm: ${who} cannot be built because the outline of a hole touches itself near ${at(touch.at)}: a corner lies on another edge, or the hole runs back along itself.`);
     throw new Error(`rasm: ${who} cannot be built because two holes of its shape touch near ${at(touch.at)} (or the same hole is there twice). Move them apart, or make them one hole.`);
   }
