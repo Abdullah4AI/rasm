@@ -334,7 +334,7 @@ test('wheel: a plain wheel scrolls the page, ctrl + wheel zooms the figure; a do
   } finally { await p.close(); }
 });
 
-test('touch: a tap is hover + click, a vertical swipe scrolls the page, a sideways drag turns, two fingers zoom', { skip }, async () => {
+test('touch: a tap is hover + click, a vertical swipe scrolls the page, a sideways drag turns, two fingers zoom', { skip }, async (t) => {
   const s = await several({ touch: true }), { p } = s;
   try {
     assert.equal(await p.eval('getComputedStyle(A.canvas).touchAction'), 'pan-y');
@@ -349,13 +349,27 @@ test('touch: a tap is hover + click, a vertical swipe scrolls the page, a sidewa
     await p.eval('(A.pause(), A.t += 0.5, A.tickOrbit(0), true)');   // half a second later on the figure's clock
     assert.equal(names(await s.heard()), 'leave');
     assert.deepEqual([await s.target('A', 'hover:lid'), await p.eval('A.pointer.hover'), await s.target('A', 'clicks:lid')], [0, null, 1]);
-    // a vertical swipe that starts on the hero
-    await p.send('Input.synthesizeScrollGesture', { x: pt[0], y: pt[1], yDistance: -400, xDistance: 0, gestureSourceType: 'touch', speed: 2400 });
-    await p.waitFor('window.scrollY > 300', { what: 'the page to scroll under the swipe' });   // the scroll lands a frame or more after the gesture
-    assert.ok(await p.eval('window.scrollY') > 300, 'the page scrolled');
-    assert.ok(!(await s.heard()).some((x) => x.type === 'click'), 'a swipe is not a click');
-    assert.deepEqual([await s.target('A', 'press:lid'), await s.target('A', 'hover:lid'), await p.eval('A.orbit.az'), await p.eval('A.orbit.el')], [0, 0, 0, 0], 'nothing pressed, hovered or turned');
-    await p.eval('(window.scrollTo(0, 0), true)');
+    // Can this browser scroll a page with a synthetic swipe at all? Tried on the bare page, away from every figure.
+    // Headless Chrome on Linux cannot, and there a swipe over the hero would prove nothing either way.
+    const bare = await p.eval(`(() => { for (const [x, y] of [[450, 890], [450, 870], [6, 450], [894, 450], [450, 6]]) { const el = document.elementFromPoint(x, y); if (el && el.tagName !== 'CANVAS') return [x, y]; } return null; })()`);
+    let swipes = false;
+    if (bare) {
+      await p.send('Input.synthesizeScrollGesture', { x: bare[0], y: bare[1], yDistance: -200, xDistance: 0, gestureSourceType: 'touch', speed: 2400 });
+      swipes = await p.waitFor('window.scrollY > 100', { timeout: 4000 * p.patience, what: 'a swipe on the bare page' }).then(() => true, () => false);
+      await p.eval('(window.scrollTo(0, 0), true)');
+      await s.heard();
+    }
+    if (process.platform === 'darwin') assert.ok(swipes, 'on macOS a synthetic swipe scrolls the bare page (otherwise the next check would be skipped without a word)');
+    if (!swipes) t.diagnostic('this browser does not scroll a page under a synthetic swipe, so the vertical swipe over the hero was not tested here');
+    else {
+      // a vertical swipe that starts on the hero
+      await p.send('Input.synthesizeScrollGesture', { x: pt[0], y: pt[1], yDistance: -400, xDistance: 0, gestureSourceType: 'touch', speed: 2400 });
+      await p.waitFor('window.scrollY > 300', { what: 'the page to scroll under the swipe' });   // the scroll lands a frame or more after the gesture
+      assert.ok(await p.eval('window.scrollY') > 300, 'the page scrolled');
+      assert.ok(!(await s.heard()).some((x) => x.type === 'click'), 'a swipe is not a click');
+      assert.deepEqual([await s.target('A', 'press:lid'), await s.target('A', 'hover:lid'), await p.eval('A.orbit.az'), await p.eval('A.orbit.el')], [0, 0, 0, 0], 'nothing pressed, hovered or turned');
+      await p.eval('(window.scrollTo(0, 0), true)');
+    }
     // a sideways drag
     const y = b[1] + 300;
     await s.touch('touchStart', [[b[0] + 60, y]]);
