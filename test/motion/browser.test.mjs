@@ -395,8 +395,9 @@ test('touch: a tap is hover + click, a vertical swipe scrolls the page, a sidewa
     assert.equal(await p.eval('A.orbit.az'), 0, 'the finger left over after a pinch does not turn the camera');
     await s.touch('touchEnd', []);
     assert.deepEqual([await p.eval('window.scrollY'), await s.target('A', 'clicks:lid')], [0, 1]);
-    // double tap on empty ground
-    await p.eval('(A.pause(), true)');
+    // double tap on empty ground. Two taps are a double tap when they are close on the figure's clock, and a touch
+    // starts that clock: here it may not, or a slow machine would put more than the allowed gap between the taps.
+    await p.eval('(A.pause(), A.play = () => A, true)');
     for (let i = 0; i < 2; i++) { await s.touch('touchStart', [[b[0] + 30, b[1] + 330]]); await s.touch('touchEnd', []); }
     await p.eval('(A.pause(), true)');
     assert.equal(await p.eval('(() => { for (let i = 0; i < 80; i++) A.tickOrbit(0.02); return A.orbit.zoom; })()'), 1);
