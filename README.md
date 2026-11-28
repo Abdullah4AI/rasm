@@ -228,9 +228,10 @@ The skill was built the way it asks agents to work: nothing is called done until
   for the bicycle, one each for the rocket and the excavator).
 - **Every example in the documents runs.** The test suite extracts each complete figure from `SKILL.md`, the
   references and this file, and runs it in a real browser; the recipes must pass the verifier with no warning.
-- **With and without a GPU.** The whole suite and every example were also run with the browser drawing in
-  software, which is how servers and CI draw. That run found a real fault (the verifier drew dozens of frames
-  it only needed to measure, and timed out), now fixed.
+- **With and without a GPU, on macOS and on Linux.** The whole suite and every example were also run with the
+  browser drawing in software, which is how servers and CI draw, and then in CI on Linux. Those runs found one
+  real fault (the verifier drew dozens of frames it only needed to measure, and timed out) and several tests
+  that raced the machine they ran on; all are fixed, and the CI run is green.
 
 What has not been tested is listed under the limits below.
 
@@ -250,11 +251,18 @@ What has not been tested is listed under the limits below.
 - **The pointer hits painted faces.** A hero must be a solid; there is no invisible click area.
 - **The verifier needs a local browser.** It cannot run where no Chromium-family browser can start.
 - **Without a GPU everything works, slowly.** Where the browser draws in software (servers, containers, CI)
-  the full verifier takes 20 to 50 seconds a figure instead of 5 to 12.
+  the full verifier takes 20 to 50 seconds a figure on a fast machine instead of 5 to 12, and one to three
+  minutes on a two-core CI runner.
 - **Video capture is frame by frame**: about 12 frames a second at 1080 x 1920 on the Mac it was measured
   on, slower for larger frames and on slower machines. GIFs are limited to small sizes on purpose.
-- **Young code.** The engine is version 0.1.0. The command line is tested on macOS; the Linux run in CI has
-  not been observed yet, and Windows is untested.
+- **Young code, tested in two places.** The engine is version 0.1.0. Everything was run on macOS (Apple
+  silicon, Chrome, with and without a GPU) and passes in CI on Linux (Ubuntu, software rendering: the tests,
+  the verifier on all seven examples and on a figure fresh from the template). Windows is untested. The engine
+  has only been run in Chromium-family browsers, which the tools need anyway; Firefox and Safari are untried.
+- **Touch is tested through the browser's emulation, not on a phone.** Taps, sideways drags and pinches are
+  covered everywhere; "a vertical swipe over a figure scrolls the page" is checked on macOS only, because
+  headless Chrome on Linux does not scroll under a synthetic swipe. On the CI runner two more tests are skipped
+  and say so: the mp4 one (its ffmpeg has no libx264) and the zsh one (zsh is not installed).
 
 ## Development
 
@@ -264,7 +272,10 @@ npm run verify:examples   # verify every figure under examples/
 npm run doctor
 ```
 
-`.github/workflows/test.yml` runs the same three steps on every push and pull request.
+`npm test` takes about two minutes on a desktop with a GPU. `.github/workflows/test.yml` runs the same three
+steps on every push and pull request, plus `rasm new` and `rasm verify` on a fresh figure; on GitHub's two-core
+runners, which draw in software, that takes about 45 minutes. To draw in software on your own machine, as a
+server would: `RASM_CHROME_ARGS="--use-angle=swiftshader" npm test`.
 
 ## Credits
 

@@ -11,8 +11,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     # The runner has no GPU, so the browser draws in software: every picture takes several times longer than on a
-    # desktop. The tests know (the verifier's exam runs a sample there), but the job still needs room.
-    timeout-minutes: 60
+    # desktop. The tests know (the verifier's exam runs a sample there), but the job still needs room: a run
+    # takes about 45 minutes on a two-core runner.
+    timeout-minutes: 90
     env:
       # The runner's preinstalled Chrome is used as it is. Containers and CI need its sandbox switched off.
       RASM_NO_SANDBOX: '1'
